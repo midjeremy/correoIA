@@ -398,19 +398,20 @@ La versión instalada se ve en la barra lateral (`v1.0.0`), en el título de la 
 1. Cambia el número en **`app/version.py`**, por ejemplo `__version__ = "1.0.1"`.
 2. Agrega su entrada al principio de **`CHANGELOG.md`**, con el formato `## [1.0.1] - AAAA-MM-DD` y la lista de cambios. Ese texto será la sección **Novedades** que verán los usuarios.
 3. Haz commit y súbelo a `main`.
-4. Crea y sube la etiqueta:
-   ```bash
-   git tag v1.0.1
-   git push origin v1.0.1
-   ```
-   Otra forma: en GitHub, **Releases → Draft a new release**, con la etiqueta `v1.0.1` sobre `main`.
+4. Publica la versión, de una de estas dos formas:
+   - **Desde la web de GitHub (lo más fácil):** *Actions → Compilar CorreoIA.exe → Run workflow*, marca **"Publicar como versión"** y pulsa **Run workflow**. GitHub crea la etiqueta `v1.0.1` con la versión de `app/version.py`.
+   - **Con Git:** crea y sube la etiqueta.
+     ```bash
+     git tag v1.0.1
+     git push origin v1.0.1
+     ```
 5. GitHub Actions hace el resto:
-   1. comprueba que la etiqueta coincide con `app/version.py` y que existe la entrada en el CHANGELOG;
+   1. comprueba que la versión coincide con `app/version.py`, que existe la entrada en el CHANGELOG y que esa versión no esté ya publicada;
    2. compila el `.exe`;
    3. lo prueba en Windows;
    4. calcula su huella SHA-256;
    5. publica el **Release** con `CorreoIA.exe`, `CorreoIA.exe.sha256` y las notas.
 6. Los usuarios reciben el aviso en su próxima revisión (al abrir la app o en menos de 24 horas).
 
-Si la etiqueta no coincide con la versión del código, o falta la entrada del CHANGELOG, la compilación se detiene sin publicar nada.
+Si la etiqueta no coincide con la versión del código, falta la entrada del CHANGELOG o esa versión ya existe, la compilación se detiene sin publicar nada. Si la autoprueba falla en Windows, tampoco se publica.
 

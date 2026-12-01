@@ -1,10 +1,16 @@
 name: Compilar CorreoIA.exe
 
 # - "Run workflow" (manual): compila y prueba; el .exe queda en Artifacts.
-# - Etiqueta vX.Y.Z: además publica un Release con el .exe, su huella SHA-256
-#   y las notas de CHANGELOG.md. La app avisa a los usuarios de esa versión.
+# - "Run workflow" marcando "Publicar como versión", o subir una etiqueta vX.Y.Z:
+#   además publica un Release con el .exe, su huella SHA-256 y las notas de
+#   CHANGELOG.md, usando la versión de app/version.py. La app avisa a los usuarios.
 on:
   workflow_dispatch:
+    inputs:
+      publicar:
+        description: "Publicar como versión (crea la etiqueta vX.Y.Z y el Release con la versión de app/version.py)"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -20,13 +26,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Comprobar que la etiqueta coincide con app/version.py
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Versión y comprobaciones
+        id: meta
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $v = (Select-String -Path app/version.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
-          if ("v$v" -ne "${{ github.ref_name }}") { Write-Error "La etiqueta ${{ github.ref_name }} no coincide con app/version.py ($v)"; exit 1 }
-          if (-not (Select-String -Path CHANGELOG.md -Pattern "^## \[$([regex]::Escape($v))\]" -Quiet)) { Write-Error "Falta la entrada [$v] en CHANGELOG.md"; exit 1 }
+          $isTag = "${{ github.ref }}".StartsWith("refs/tags/v")
+          $publish = $isTag -or ("${{ inputs.publicar }}" -eq "true")
+          Write-Host "Versión: $v | Publicar: $publish"
+          if ($publish) {
+            if ($isTag -and "v$v" -ne "${{ github.ref_name }}") { Write-Error "La etiqueta ${{ github.ref_name }} no coincide con app/version.py ($v)"; exit 1 }
+            if (-not (Select-String -Path CHANGELOG.md -Pattern "^## \[$([regex]::Escape($v))\]" -Quiet)) { Write-Error "Falta la entrada [$v] en CHANGELOG.md"; exit 1 }
+            gh release view "v$v" --repo "${{ github.repository }}" *> $null
+            if ($LASTEXITCODE -eq 0) { Write-Error "La versión v$v ya está publicada. Sube el número en app/version.py."; exit 1 }
+            $global:LASTEXITCODE = 0
+          }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - name: Instalar dependencias
         run: pip install -r requirements.txt pyinstaller
@@ -61,13 +79,13 @@ jobs:
             dist/CorreoIA.exe.sha256
 
       - name: Publicar Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.meta.outputs.publish == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v')
+          $v = "${{ steps.meta.outputs.version }}"
           python -c "import re,sys; t=open('CHANGELOG.md',encoding='utf-8').read(); m=re.search(r'^## \[' + re.escape(sys.argv[1]) + r'\][^\n]*\n(.*?)(?=^## \[|\Z)', t, re.S|re.M); open('notas.md','w',encoding='utf-8').write(m.group(1).strip() if m else '')" $v
           $hash = (Get-Content dist\CorreoIA.exe.sha256).Split(' ')[0]
           Add-Content notas.md "`n`n---`nSHA-256 de CorreoIA.exe: ``$hash``"
-          gh release create "${{ github.ref_name }}" dist/CorreoIA.exe dist/CorreoIA.exe.sha256 --title "CorreoIA ${{ github.ref_name }}" --notes-file notas.md
+          gh release create "v$v" dist/CorreoIA.exe dist/CorreoIA.exe.sha256 --target "${{ github.sha }}" --title "CorreoIA v$v" --notes-file notas.md
