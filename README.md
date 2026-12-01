@@ -42,6 +42,15 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 2. Ve a **Actions → Compilar CorreoIA.exe → Run workflow**.
 3. Cuando termine, descarga `CorreoIA-windows` desde la sección *Artifacts*.
 
+> **Prueba automática:** después de compilar, GitHub ejecuta el `.exe` en Windows con `--selftest` y comprueba la bandeja del sistema, el Administrador de credenciales (guarda, lee y borra una credencial de prueba), el cifrado, la interfaz con sus gráficos, las librerías de red con sus certificados HTTPS y los módulos de la app. Si algo falla, la ejecución se marca en rojo y no se publica el `.exe`. El resultado se ve en el paso **"Probar el ejecutable en Windows"**.
+
+### Comprobar tu `.exe` (autoprueba)
+Puedes ejecutar la misma prueba en tu PC para confirmar que el programa está completo:
+```bat
+CorreoIA.exe --selftest resultado.txt
+```
+Abre `resultado.txt`: debe terminar en `Resultado: 6/6 comprobaciones correctas`. La prueba no abre la app ni toca tus datos.
+
 ### Opción C: ejecutar sin compilar (para desarrollo)
 ```bash
 python -m venv .venv
@@ -271,7 +280,7 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 | Ollama muy lento | Usa un modelo más pequeño (`llama3.2:3b`) o cambia a Claude Haiku |
 | No aparece el icono en la bandeja | Windows lo puede esconder en la flecha **^** junto al reloj. Arrástralo afuera para dejarlo fijo |
 | Los secretos "desaparecieron" | Pasa si cambias de usuario de Windows o reinstalas Windows, porque la clave de cifrado es por usuario. Vuelve a ingresar las contraseñas |
-| La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` |
+| La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` y ejecuta `CorreoIA.exe --selftest resultado.txt` para ver qué componente falla |
 | Tras desinstalar, el `.exe` sigue ahí | El borrado espera hasta 60 segundos a que la app se cierre del todo. Si aún existe (por ejemplo, porque un antivirus lo tenía bloqueado), bórralo a mano |
 | "No se pudo desinstalar Ollama automáticamente" | Desinstálalo desde *Configuración de Windows → Aplicaciones → Ollama* |
 
@@ -321,7 +330,7 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 ## 11. Estructura del proyecto
 
 ```
-main.py                    punto de entrada (--minimized para arrancar en la bandeja)
+main.py                    punto de entrada (--minimized: arrancar en la bandeja; --selftest: autoprueba)
 build.bat                  compila el .exe en Windows
 icon.ico                   icono del .exe
 app/paths.py               rutas de datos (%APPDATA% cuando es .exe)
@@ -334,6 +343,7 @@ app/services.py            sincronizar, enviar, programador y control de presupu
 app/tray.py                icono de la bandeja y avisos
 app/autostart.py           inicio con Windows (registro HKCU\Run)
 app/single_instance.py     evita dos copias abiertas
+app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
 app/providers/gmail.py     IMAP + SMTP
 app/providers/outlook.py   Microsoft Graph + MSAL
