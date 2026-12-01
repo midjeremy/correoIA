@@ -5,9 +5,12 @@ import queue
 
 import customtkinter as ctk
 
-from .. import autostart
+from datetime import datetime, timedelta
+
+from .. import autostart, updater
 from ..services import MailService
 from ..tray import TrayIcon, make_icon_image
+from ..version import __version__
 from .automations import AutomationsView
 from .common import Toast, run_bg, style_treeview
 from .compose import ComposeView
@@ -27,12 +30,12 @@ NAV = [
 
 
 class MainWindow(ctk.CTk):
-    def __init__(self, start_minimized: bool = False):
+    def __init__(self, start_minimized: bool = False, just_updated: bool = False):
         self.service = MailService()
         ctk.set_appearance_mode(self.service.db.settings.get("theme", "dark"))
         ctk.set_default_color_theme("blue")
         super().__init__()
-        self.title("CorreoIA — Gmail y Outlook con resúmenes inteligentes")
+        self.title(f"CorreoIA {__version__} — Gmail y Outlook con resúmenes inteligentes")
         self.geometry("1280x800")
         self.minsize(1050, 680)
         style_treeview(self)
@@ -51,7 +54,7 @@ class MainWindow(ctk.CTk):
         side.grid(row=0, column=0, rowspan=2, sticky="nsw")
         side.grid_propagate(False)
         ctk.CTkLabel(side, text="CorreoIA", font=ctk.CTkFont(size=22, weight="bold")).pack(pady=(24, 4))
-        ctk.CTkLabel(side, text="Gmail · Outlook", text_color=("gray35", "gray65")).pack(pady=(0, 20))
+        ctk.CTkLabel(side, text=f"Gmail · Outlook  ·  v{__version__}", text_color=("gray35", "gray65")).pack(pady=(0, 20))
         self.nav_buttons = {}
         for key, label in NAV:
             b = ctk.CTkButton(side, text=label, anchor="w", height=40, corner_radius=8,
@@ -59,6 +62,11 @@ class MainWindow(ctk.CTk):
                               hover_color=("gray75", "gray25"), command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=12, pady=3)
             self.nav_buttons[key] = b
+        # Aviso de versión nueva (oculto hasta que haya una)
+        self.update_info: dict | None = None
+        self._update_notified: str | None = None
+        self.update_banner = ctk.CTkButton(side, text="", height=48, corner_radius=8, fg_color="#2f9e44",
+                                           hover_color="#2b8a3e", command=self.open_update_dialog)
 
         self.content = ctk.CTkFrame(self, fg_color="transparent")
         self.content.grid(row=0, column=1, sticky="nsew", padx=20, pady=(20, 6))
@@ -91,6 +99,10 @@ class MainWindow(ctk.CTk):
                 self.iconify()
 
         self.service.start_background()
+        updater.cleanup_after_update()
+        if just_updated:
+            self.after(2000, lambda: Toast(self, f"CorreoIA se actualizó a la versión {__version__}.", "ok", 8000))
+        self.after(15000, self._auto_check_updates)
         self.after(500, self._poll_events)
         if self.service.db.accounts():
             self.after(1500, self.sync_now)
@@ -146,6 +158,73 @@ class MainWindow(ctk.CTk):
             self.hide_to_tray()
         else:
             self.quit_app()
+
+    # ------------------------------------------------------------ actualizaciones
+    def _auto_check_updates(self, startup: bool = True) -> None:
+        """Al arrancar y luego una vez al día (si está activado)."""
+        self.after(60 * 60 * 1000, lambda: self._auto_check_updates(startup=False))  # se re-evalúa cada hora
+        st = self.service.db.settings
+        if not st.get("check_updates", True):
+            return
+        if not startup:
+            try:
+                last = datetime.fromisoformat(st.get("last_update_check") or "")
+                if datetime.now() - last < timedelta(hours=24):
+                    return
+            except ValueError:
+                pass
+        self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = False, on_result=None) -> None:
+        def done(info):
+            self.service.db.set_setting("last_update_check", datetime.now().replace(microsecond=0).isoformat())
+            newer = updater.is_newer(info["version"])
+            skipped = info["version"] == self.service.db.settings.get("skipped_version")
+            if newer and (manual or not skipped):
+                self.show_update_banner(info)
+                if manual:
+                    self.open_update_dialog()
+            elif manual:
+                Toast(self, f"Tienes la última versión ({__version__}).", "ok")
+            if on_result:
+                on_result(info, newer)
+
+        def fail(e):
+            if manual:
+                Toast(self, f"No se pudo buscar actualizaciones: {e}", "error", 8000)
+            if on_result:
+                on_result(None, False, str(e))
+
+        run_bg(self, updater.check_latest, done, fail)
+
+    def show_update_banner(self, info: dict) -> None:
+        self.update_info = info
+        self.update_banner.configure(text=f"⬆  Nueva versión {info['version']}\nHaz clic para actualizar")
+        self.update_banner.pack(side="bottom", fill="x", padx=12, pady=16)
+        if self._update_notified != info["version"]:
+            self._update_notified = info["version"]
+            Toast(self, f"Hay una versión nueva de CorreoIA: {info['version']}.", "info", 8000)
+            if self.service.db.settings.get("notifications", True):
+                self.tray.notify(f"Versión {info['version']} disponible. Ábrela para actualizar.", "CorreoIA")
+
+    def hide_update_banner(self) -> None:
+        self.update_banner.pack_forget()
+
+    def open_update_dialog(self) -> None:
+        if self.update_info:
+            from .update_dialog import UpdateDialog
+
+            self.show_window()
+            UpdateDialog(self, self.update_info)
+
+    def restart_into(self, exe) -> None:
+        """Cierra esta copia y abre la versión recién instalada."""
+        self.service.shutdown(20)
+        if getattr(self, "instance_server", None):
+            self.instance_server.close()  # liberar el puerto para que la nueva copia arranque
+            self.instance_server = None
+        updater.relaunch(exe)
+        self.quit_app()
 
     def quit_app(self) -> None:
         self.service.stop_background()

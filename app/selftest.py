@@ -80,7 +80,7 @@ def _check_app_modules() -> str:
     import importlib
 
     mods = ["app.ui.main_window", "app.uninstaller", "app.ollama_manager", "app.autostart",
-            "app.providers.gmail", "app.providers.outlook"]
+            "app.providers.gmail", "app.providers.outlook", "app.updater"]
     for m in mods:
         importlib.import_module(m)
     if sys.platform.startswith("win"):

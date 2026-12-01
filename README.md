@@ -7,6 +7,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Revisa la bandeja sola** cada N minutos.
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
 - Muestra un **panel con gráficos** (correos por día, por categoría, enviados) y una pantalla de **Uso de IA** con tokens, costo y presupuesto.
+- **Avisa cuando hay una versión nueva** y se actualiza sola, verificando el archivo antes de instalarlo.
 - **Se desinstala desde la propia app** (solo CorreoIA, o también Ollama) con un botón en Configuración.
 - **Se inicia con Windows** y queda en la **bandeja del sistema**, con avisos cuando llega un correo importante.
 
@@ -24,6 +25,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 9. [Solución de problemas](#9-solución-de-problemas)
 10. [Desinstalar](#10-desinstalar)
 11. [Estructura del proyecto](#11-estructura-del-proyecto)
+12. [Versiones y actualizaciones](#12-versiones-y-actualizaciones)
 
 ---
 
@@ -133,7 +135,11 @@ La pantalla **💲 Uso de IA** muestra:
 | **Límite mensual (USD)** | Tope de gasto de la app. Por defecto **$1.00**. Con `0` no hay límite y la app lo advierte en rojo |
 | **Al llegar al límite → Pausar la IA de pago** | Al alcanzar el 100 %, la app deja de llamar a la API y usa reglas básicas hasta el día 1 del mes siguiente |
 | **Al llegar al límite → Solo avisar** | Avisa, pero sigue usando la API |
-| **Pedir confirmación si un análisis manual cuesta más de…** | Antes de *Analizar pendientes*, muestra el costo estimado y pide confirmación |
+| **Pedir confirmación si un análisis manual cuesta más de…** | Antes de *Analizar pendientes* o *Re-analizar*, muestra el costo estimado y pide confirmación |
+
+**Re-analizar con IA:** los correos que ya tienen categoría no cuentan como pendientes, por ejemplo los que se clasificaron con reglas antes de configurar la IA. Para pasarlos por la IA:
+- **Re-analizar todo con IA** (botón en la Bandeja): vuelve a analizar todos los correos guardados. Siempre muestra antes el costo estimado.
+- **Re-analizar** (panel de detalle): solo los correos seleccionados. Se pueden elegir varios con Shift + clic o Ctrl + clic.
 
 **Avisos automáticos:** la app avisa una sola vez al mes al pasar el **80 %** y al llegar al **100 %**. Aparece un mensaje en la app y, si está oculta en la bandeja, un aviso de Windows. En la pantalla de Uso de IA también hay una advertencia si la proyección del mes supera tu límite.
 
@@ -234,6 +240,7 @@ Solo puede haber una copia abierta: si abres el `.exe` de nuevo, se muestra la v
 | **Ollama solo local** | Escucha únicamente en `127.0.0.1`. ⚠️ No cambies `OLLAMA_HOST` a `0.0.0.0` o expondrías tu IA a la red |
 | **Instalador verificado** | La firma digital de Ollama se comprueba antes de ejecutarlo |
 | **Sin instalaciones ocultas** | Nada se instala ni descarga sin que lo confirmes |
+| **Actualizaciones verificadas** | Solo desde GitHub por HTTPS; se comprueba la huella SHA-256 publicada y la versión nueva debe pasar su autoprueba antes de reemplazar el programa |
 | **Desinstalación segura** | Hay que escribir DESINSTALAR para confirmar; solo se borran carpetas con el nombre esperado; los modelos de Ollama se borran mediante su API |
 | **Una sola copia** | Se comunica solo por un puerto local (`127.0.0.1:47653`), inaccesible desde la red |
 
@@ -343,11 +350,67 @@ app/services.py            sincronizar, enviar, programador y control de presupu
 app/tray.py                icono de la bandeja y avisos
 app/autostart.py           inicio con Windows (registro HKCU\Run)
 app/single_instance.py     evita dos copias abiertas
+app/version.py             número de versión (MAYOR.MENOR.PARCHE) y repositorio de Releases
+app/updater.py             buscar, descargar, verificar e instalar versiones nuevas
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
 app/providers/gmail.py     IMAP + SMTP
 app/providers/outlook.py   Microsoft Graph + MSAL
 app/ui/                    interfaz (CustomTkinter + matplotlib)
-  dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py  uninstall.py
+  dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py  uninstall.py  update_dialog.py
+CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
+
+---
+
+## 12. Versiones y actualizaciones
+
+CorreoIA usa **versionado semántico** (`MAYOR.MENOR.PARCHE`), y cada versión queda anotada en [`CHANGELOG.md`](CHANGELOG.md):
+
+| Cambio | Ejemplo | Cuándo |
+|---|---|---|
+| **PARCHE** | 1.0.0 → 1.0.**1** | Corrección de errores |
+| **MENOR** | 1.0.1 → 1.**1**.0 | Funciones nuevas que no rompen nada |
+| **MAYOR** | 1.1.0 → **2**.0.0 | Cambios importantes o incompatibles |
+
+La versión instalada se ve en la barra lateral (`v1.0.0`), en el título de la ventana y en *Configuración → Acerca de y actualizaciones*.
+
+### Qué ve el usuario
+- La app **busca versiones nuevas al abrirse y una vez al día**. Se puede desactivar en *Configuración → Acerca de y actualizaciones*, donde también está el botón **Buscar actualizaciones**.
+- Si hay una versión nueva, aparece un **botón verde en la barra lateral** ("Nueva versión X.Y.Z"), un mensaje en la app y, si está en la bandeja, un **aviso de Windows**.
+- Al pulsarlo se abre una ventana con las **novedades** y cuatro opciones:
+  - **Descargar e instalar:** la app descarga el `.exe` nuevo y, antes de tocar nada:
+    1. comprueba que su **huella SHA-256** coincide con la publicada;
+    2. ejecuta su **autoprueba**;
+    3. si ambas pasan, reemplaza el programa y se reinicia en la versión nueva.
+  - **Más tarde:** vuelve a avisar en la próxima revisión.
+  - **Omitir esta versión:** no vuelve a avisar de esa versión. Sí avisará de la siguiente.
+  - **Ver en GitHub.**
+- **Tus cuentas, correos y configuración se conservan**: están en `%APPDATA%\CorreoIA`, no en el `.exe`. El inicio con Windows sigue funcionando porque la ruta del programa no cambia.
+- El `.exe` anterior queda como `CorreoIA.old.exe` y se borra solo en el siguiente arranque.
+
+> ⚠️ **Requisito: los Releases deben ser públicos.** La app consulta `https://api.github.com/repos/midjeremy/correoIA/releases/latest` sin contraseña (poner una dentro del `.exe` sería inseguro). Mientras el repositorio sea **privado**, la app mostrará *"No hay versiones publicadas, o el repositorio de versiones no es público"* y no podrá avisar. Dos opciones:
+> - **Hacer público el repositorio `correoIA`.** El código no contiene contraseñas ni datos personales.
+> - **Mantener el código privado y publicar las versiones en otro repositorio público**, por ejemplo `correoIA-releases`. En ese caso hay que cambiar `GITHUB_REPO` en `app/version.py` y ajustar el workflow para que publique ahí.
+
+### Cómo publicar una versión nueva (para quien mantiene el proyecto)
+1. Cambia el número en **`app/version.py`**, por ejemplo `__version__ = "1.0.1"`.
+2. Agrega su entrada al principio de **`CHANGELOG.md`**, con el formato `## [1.0.1] - AAAA-MM-DD` y la lista de cambios. Ese texto será la sección **Novedades** que verán los usuarios.
+3. Haz commit y súbelo a `main`.
+4. Crea y sube la etiqueta:
+   ```bash
+   git tag v1.0.1
+   git push origin v1.0.1
+   ```
+   Otra forma: en GitHub, **Releases → Draft a new release**, con la etiqueta `v1.0.1` sobre `main`.
+5. GitHub Actions hace el resto:
+   1. comprueba que la etiqueta coincide con `app/version.py` y que existe la entrada en el CHANGELOG;
+   2. compila el `.exe`;
+   3. lo prueba en Windows;
+   4. calcula su huella SHA-256;
+   5. publica el **Release** con `CorreoIA.exe`, `CorreoIA.exe.sha256` y las notas.
+6. Los usuarios reciben el aviso en su próxima revisión (al abrir la app o en menos de 24 horas).
+
+Si la etiqueta no coincide con la versión del código, o falta la entrada del CHANGELOG, la compilación se detiene sin publicar nada.
+

@@ -24,6 +24,8 @@ class InboxView(ctk.CTkFrame):
         ctk.CTkButton(head, text="⟳  Revisar", width=110, command=app.sync_now).pack(side="right")
         ctk.CTkButton(head, text="✦  Analizar pendientes", width=170, fg_color="#7048e8", hover_color="#5f3dc4",
                       command=self.analyze_pending).pack(side="right", padx=8)
+        ctk.CTkButton(head, text="↻  Re-analizar todo con IA", width=190, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.reanalyze_all).pack(side="right")
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
@@ -58,7 +60,8 @@ class InboxView(ctk.CTkFrame):
         self.d_subject.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 2))
         self.d_meta = ctk.CTkLabel(det, text="", anchor="w", justify="left", text_color=("gray35", "gray65"), wraplength=340)
         self.d_meta.grid(row=1, column=0, sticky="ew", padx=14)
-        self.d_cat = ctk.CTkLabel(det, text="", anchor="w", font=ctk.CTkFont(weight="bold"))
+        self.d_cat = ctk.CTkLabel(det, text="", anchor="w", justify="left", wraplength=340,
+                                  font=ctk.CTkFont(weight="bold"))
         self.d_cat.grid(row=2, column=0, sticky="ew", padx=14, pady=(6, 0))
         sumbox = ctk.CTkFrame(det, fg_color=("gray86", "gray20"), corner_radius=8)
         sumbox.grid(row=3, column=0, sticky="ew", padx=14, pady=8)
@@ -142,42 +145,62 @@ class InboxView(ctk.CTkFrame):
         self.refresh()
         self.show_selected()
 
-    def reanalyze(self) -> None:
-        keys = self._selected_keys()
-        if not keys:
-            return
-        self.app.set_status(f"Re-analizando {len(keys)} correo(s)…")
-        run_bg(self, lambda: self.app.service.reanalyze(keys),
-               lambda n: (self.app.set_status(f"{n} correo(s) analizados."), self.app.refresh_all(), self.show_selected()),
-               lambda err: Toast(self.app, str(err), "error"))
-
-    def analyze_pending(self) -> None:
+    def _confirm_cost(self, est: dict, always: bool = False) -> bool:
+        """Muestra el costo estimado y pide confirmación. True = continuar."""
         from tkinter import messagebox
 
         from .. import pricing
 
         svc = self.app.service
-        est = svc.estimate_pending()
+        if est["provider"] != "claude":
+            if always:
+                return messagebox.askyesno("Re-analizar", (
+                    f'Se analizarán {est["count"]} correos con {est["label"]} (sin costo).\n\n¿Continuar?'), parent=self)
+            return True
+        b = svc.budget_state()
+        if b["blocked"]:
+            messagebox.showwarning("Presupuesto agotado", (
+                f'Ya usaste {pricing.fmt_usd(b["spent"])} de tu límite de {pricing.fmt_usd(b["budget"])} este mes.\n'
+                "Se analizarán con reglas básicas. Puedes subir el límite en 'Uso de IA'."), parent=self)
+            return True
+        if not always and est["cost"] <= float(svc.db.settings.get("confirm_over_usd") or 0):
+            return True
+        remaining = b["budget"] - b["spent"] if b["budget"] > 0 else None
+        txt = (f'Se analizarán {est["count"]} correos con {est["label"]}.\n\n'
+               f'Estimado: ≈ {pricing.fmt_tokens(est["tokens_in"] + est["tokens_out"])} tokens '
+               f'≈ {pricing.fmt_usd(est["cost"])}\n')
+        if remaining is not None:
+            txt += f'Te quedan {pricing.fmt_usd(max(remaining, 0))} de presupuesto este mes.\n'
+            if est["cost"] > remaining:
+                txt += "\n⚠ El análisis podría superar tu límite; al llegar a él se usarán reglas básicas.\n"
+        return messagebox.askyesno("Confirmar uso de la API", txt + "\n¿Continuar?", parent=self)
+
+    def _run_reanalyze(self, keys: list[str]) -> None:
+        self.app.set_status(f"Re-analizando {len(keys)} correo(s)…")
+        run_bg(self, lambda: self.app.service.reanalyze(keys),
+               lambda n: (self.app.set_status(f"{n} correo(s) analizados."), self.app.refresh_all(), self.show_selected()),
+               lambda err: Toast(self.app, str(err), "error"))
+
+    def reanalyze(self) -> None:
+        keys = self._selected_keys()
+        if keys and self._confirm_cost(self.app.service.estimate_pending(keys)):
+            self._run_reanalyze(keys)
+
+    def reanalyze_all(self) -> None:
+        keys = self.app.service.all_email_keys()
+        if not keys:
+            Toast(self.app, "No hay correos guardados.", "info")
+            return
+        if self._confirm_cost(self.app.service.estimate_pending(keys), always=True):
+            self._run_reanalyze(keys)
+
+    def analyze_pending(self) -> None:
+        est = self.app.service.estimate_pending()
         if not est["count"]:
             Toast(self.app, "No hay correos pendientes de analizar.", "info")
             return
-        if est["provider"] == "claude":
-            b = svc.budget_state()
-            if b["blocked"]:
-                messagebox.showwarning("Presupuesto agotado", (
-                    f'Ya usaste {pricing.fmt_usd(b["spent"])} de tu límite de {pricing.fmt_usd(b["budget"])} este mes.\n'
-                    "Se analizarán con reglas básicas. Puedes subir el límite en 'Uso de IA'."), parent=self)
-            elif est["cost"] > float(svc.db.settings.get("confirm_over_usd") or 0):
-                remaining = b["budget"] - b["spent"] if b["budget"] > 0 else None
-                txt = (f'Se analizarán {est["count"]} correos con {est["label"]}.\n\n'
-                       f'Estimado: ≈ {pricing.fmt_tokens(est["tokens_in"] + est["tokens_out"])} tokens '
-                       f'≈ {pricing.fmt_usd(est["cost"])}\n')
-                if remaining is not None:
-                    txt += f'Te quedan {pricing.fmt_usd(max(remaining, 0))} de presupuesto este mes.\n'
-                    if est["cost"] > remaining:
-                        txt += "\n⚠ El análisis podría superar tu límite; al llegar a él se usarán reglas básicas.\n"
-                if not messagebox.askyesno("Confirmar uso de la API", txt + "\n¿Continuar?", parent=self):
-                    return
+        if not self._confirm_cost(est):
+            return
         self.app.set_status("Analizando…")
         run_bg(self, self.app.service.analyze_pending,
                lambda n: (self.app.set_status(f"{n} correo(s) analizados."), self.app.refresh_all()),

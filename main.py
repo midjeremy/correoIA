@@ -3,6 +3,7 @@
 Argumentos:
   --minimized           arranca oculta en la bandeja (lo usa el inicio con Windows)
   --selftest [archivo]  comprueba que el ejecutable incluye todo lo necesario y termina
+  --updated             (interno) se acaba de instalar una versión nueva
 """
 import sys
 import traceback
@@ -31,7 +32,7 @@ def main() -> None:
 
         from app.ui.main_window import MainWindow
 
-        window = MainWindow(start_minimized="--minimized" in sys.argv)
+        window = MainWindow(start_minimized="--minimized" in sys.argv, just_updated="--updated" in sys.argv)
         window.instance_server = server
         holder["window"] = window
         window.mainloop()

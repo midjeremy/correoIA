@@ -46,6 +46,9 @@ _DEFAULT = {
         "budget_warned": "",         # "AAAA-MM:80" / "AAAA-MM:100" para avisar una sola vez
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "llama3.2:3b",
+        "check_updates": True,        # buscar versiones nuevas automáticamente
+        "skipped_version": "",        # versión que el usuario decidió omitir
+        "last_update_check": "",
     },
 }
 

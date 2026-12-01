@@ -139,12 +139,17 @@ class MailService:
         else:
             self.emit("budget", {"level": 80, "message": f"Has usado el {b['pct']:.0f} % del presupuesto mensual de IA ({spent} de {budget})."})
 
-    def estimate_pending(self) -> dict:
-        pending = self.db.pending_analysis()
+    def estimate_pending(self, extra_keys: list[str] | None = None) -> dict:
+        """Estimación de lo que costaría analizar los pendientes (más extra_keys si se van a re-analizar)."""
+        extra = set(extra_keys or [])
+        emails = [e for e in self.db.emails() if e.get("category") is None or e["key"] in extra]
         an = self.analyzer()
-        est = an.estimate(pending)
-        est.update(count=len(pending), provider=an.provider, label=an.label)
+        est = an.estimate(emails)
+        est.update(count=len(emails), provider=an.provider, label=an.label)
         return est
+
+    def all_email_keys(self) -> list[str]:
+        return [e["key"] for e in self.db.emails()]
 
     def provider(self, account: dict):
         if account["type"] == "gmail":

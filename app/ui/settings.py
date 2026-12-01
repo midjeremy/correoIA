@@ -11,6 +11,8 @@ from ..paths import data_dir
 from .ai_settings import AISettings
 from .common import Toast, account_label, run_bg
 from .uninstall import UninstallDialog
+from ..updater import RELEASES_PAGE
+from ..version import __version__
 
 
 
@@ -115,8 +117,28 @@ class SettingsView(ctk.CTkScrollableFrame):
         )).pack(fill="x", padx=12)
         ctk.CTkButton(box, text="Abrir carpeta", width=120, command=self.open_folder).pack(anchor="w", padx=12, pady=(6, 12))
 
+        # ---------------- versión y actualizaciones
+        box = self._section(7, "Acerca de y actualizaciones")
+        ctk.CTkLabel(box, text=f"CorreoIA versión {__version__}", anchor="w",
+                     font=ctk.CTkFont(weight="bold")).pack(fill="x", padx=12)
+        self.update_sw = ctk.CTkSwitch(box, text="Avisarme cuando haya una versión nueva (se revisa al abrir y una vez al día)",
+                                       command=lambda: app.service.db.set_setting("check_updates", bool(self.update_sw.get())))
+        self.update_sw.pack(anchor="w", padx=12, pady=6)
+        if st.get("check_updates", True):
+            self.update_sw.select()
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(0, 4))
+        self.update_btn = ctk.CTkButton(row, text="Buscar actualizaciones", width=180, command=self.check_updates)
+        self.update_btn.pack(side="left")
+        ctk.CTkButton(row, text="Historial de versiones ↗", width=170, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"),
+                      command=lambda: webbrowser.open(RELEASES_PAGE)).pack(side="left", padx=8)
+        self.update_status = ctk.CTkLabel(box, text="", anchor="w", justify="left", wraplength=760,
+                                          text_color=("gray35", "gray65"))
+        self.update_status.pack(fill="x", padx=12, pady=(0, 12))
+
         # ---------------- desinstalar
-        box = self._section(7, "Desinstalar")
+        box = self._section(8, "Desinstalar")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "Elimina CorreoIA de este PC: datos, secretos cifrados, inicio con Windows y el programa. "
             "Si instalaste Ollama desde la app, también puedes quitarlo junto con sus modelos."
@@ -153,6 +175,20 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.client_id.delete(0, "end")
         self.client_id.insert(0, cid)
         self.ai_box.refresh()
+
+    def check_updates(self) -> None:
+        self.update_btn.configure(state="disabled", text="Buscando…")
+
+        def result(info, newer, error=None):
+            self.update_btn.configure(state="normal", text="Buscar actualizaciones")
+            if error:
+                self.update_status.configure(text=f"No se pudo comprobar: {error}")
+            elif newer:
+                self.update_status.configure(text=f"Hay una versión nueva: {info['version']}.")
+            else:
+                self.update_status.configure(text=f"Tienes la última versión ({__version__}).")
+
+        self.app.check_updates(manual=True, on_result=result)
 
     def toggle_autostart(self) -> None:
         try:
