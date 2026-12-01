@@ -1,0 +1,13 @@
+# Datos y secretos locales: NUNCA subir
+data/
+.env
+*.key
+error.log
+
+# Python / build
+__pycache__/
+*.pyc
+.venv/
+build/
+dist/
+*.spec

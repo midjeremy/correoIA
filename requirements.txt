@@ -1,0 +1,9 @@
+customtkinter>=5.2
+matplotlib>=3.8
+cryptography>=42
+keyring>=25
+msal>=1.28
+requests>=2.31
+anthropic>=2.16
+pystray>=0.19
+pillow>=10

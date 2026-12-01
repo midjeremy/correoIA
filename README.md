@@ -1,0 +1,343 @@
+# CorreoIA
+
+App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **Outlook / Hotmail**:
+
+- **Envía correos** desde cualquiera de tus cuentas. Eliges la cuenta al redactar.
+- **Automatiza envíos**: programa fecha y hora, con repetición diaria, en días laborables, semanal o mensual, y variables como `{fecha}`.
+- **Revisa la bandeja sola** cada N minutos.
+- **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
+- Muestra un **panel con gráficos** (correos por día, por categoría, enviados) y una pantalla de **Uso de IA** con tokens, costo y presupuesto.
+- **Se desinstala desde la propia app** (solo CorreoIA, o también Ollama) con un botón en Configuración.
+- **Se inicia con Windows** y queda en la **bandeja del sistema**, con avisos cuando llega un correo importante.
+
+---
+
+## Índice
+1. [Instalación](#1-instalación)
+2. [Configurar las cuentas de correo](#2-configurar-las-cuentas-de-correo)
+3. [Elegir el motor de IA](#3-elegir-el-motor-de-ia)
+4. [Uso de IA: tokens, costos y presupuesto](#4-uso-de-ia-tokens-costos-y-presupuesto)
+5. [Ollama: IA local y gratuita (opcional)](#5-ollama-ia-local-y-gratuita-opcional)
+6. [Bandeja del sistema e inicio con Windows](#6-bandeja-del-sistema-e-inicio-con-windows)
+7. [🔒 Seguridad y privacidad](#7--seguridad-y-privacidad)
+8. [Dónde se guardan los datos](#8-dónde-se-guardan-los-datos)
+9. [Solución de problemas](#9-solución-de-problemas)
+10. [Desinstalar](#10-desinstalar)
+11. [Estructura del proyecto](#11-estructura-del-proyecto)
+
+---
+
+## 1. Instalación
+
+### Opción A: crear el `.exe` en tu PC (recomendada)
+1. Instala **Python 3.10 o superior** desde <https://www.python.org/downloads/>. En el instalador marca:
+   - ✅ *Add Python to PATH*
+   - ✅ *tcl/tk and IDLE* (viene marcado por defecto)
+2. Descomprime el proyecto en una carpeta, por ejemplo `C:\CorreoIA`.
+3. Haz doble clic en **`build.bat`**. Crea un entorno virtual, instala las dependencias y compila.
+4. El programa queda en **`dist\CorreoIA.exe`**. Puedes moverlo a donde quieras y crearle un acceso directo.
+
+### Opción B: compilar en GitHub Actions (sin instalar Python)
+1. Sube el proyecto a un repositorio de GitHub. Puede ser privado.
+2. Ve a **Actions → Compilar CorreoIA.exe → Run workflow**.
+3. Cuando termine, descarga `CorreoIA-windows` desde la sección *Artifacts*.
+
+### Opción C: ejecutar sin compilar (para desarrollo)
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python main.py
+```
+
+> PyInstaller no genera `.exe` de Windows desde Linux o Mac. Compila en Windows (opción A) o en GitHub Actions (opción B).
+
+> **Windows SmartScreen:** el `.exe` no tiene firma de código, así que la primera vez Windows puede mostrar *"Windows protegió su PC"*. Pulsa *Más información → Ejecutar de todas formas*. Es normal en programas compilados por uno mismo.
+
+---
+
+## 2. Configurar las cuentas de correo
+
+### Gmail
+1. Activa la **verificación en 2 pasos** en <https://myaccount.google.com/security>.
+2. Crea una **contraseña de aplicación** en <https://myaccount.google.com/apppasswords>. Son 16 letras.
+3. En la app: **Configuración → + Agregar Gmail**. Pega esa contraseña.
+
+> ⚠️ **No uses tu contraseña normal de Google.** La contraseña de aplicación solo sirve para correo y la puedes revocar en cualquier momento sin cambiar tu contraseña principal.
+
+### Outlook / Hotmail / Microsoft 365
+Microsoft ya no permite usuario y contraseña por IMAP/SMTP. La app usa el inicio de sesión oficial de Microsoft (OAuth), y eso requiere un registro gratuito que se hace una sola vez:
+
+1. Entra a <https://portal.azure.com> y busca **"Registros de aplicaciones" → Nuevo registro**.
+   - Nombre: `CorreoIA`.
+   - Tipos de cuenta: *Cuentas en cualquier directorio organizativo y cuentas personales de Microsoft*.
+   - URI de redirección: déjalo vacío.
+2. En **Autenticación**, activa **Permitir flujos de cliente público** y guarda.
+3. En **Permisos de API → Agregar permiso → Microsoft Graph → Permisos delegados**, agrega `Mail.Read`, `Mail.Send` y `User.Read`.
+4. Copia el **Id. de aplicación (cliente)** y pégalo en **Configuración → Outlook** de la app.
+5. Pulsa **+ Agregar Outlook / Hotmail**. La app muestra un código y abre la página de Microsoft. Pega el código, inicia sesión y acepta los permisos.
+
+> La app **no ve tu contraseña de Microsoft**. Solo recibe un permiso (token) para leer y enviar correo, que puedes revocar en <https://account.live.com/consent/Manage>.
+
+---
+
+## 3. Elegir el motor de IA
+
+En **Configuración → Inteligencia artificial** eliges uno de tres motores:
+
+| Motor | Costo | Calidad | Privacidad | Requisitos |
+|---|---|---|---|---|
+| **Claude (API)** | De pago por uso. Con Haiku, centavos al mes | ⭐⭐⭐⭐⭐ | Los correos se envían a Anthropic. Por defecto no se usan para entrenar | API key de Anthropic |
+| **Ollama (local)** | Gratis | ⭐⭐⭐ | **Los correos no salen de tu PC** | 8–16 GB de RAM y 2–5 GB de disco |
+| **Solo reglas** | Gratis | ⭐ | No sale nada | Ninguno |
+
+### Claude (API de pago)
+1. Crea una cuenta en <https://platform.claude.com>, agrega un método de pago y crea una API key (*Settings → API keys*).
+2. **Recomendado:** en *Settings → Limits* pon un **límite de gasto mensual** en tu cuenta de Anthropic. Es un tope oficial, además del que pones en la app.
+3. En la app: **Configuración → Claude (API de pago)**. Pega la clave y pulsa **Guardar y probar**.
+4. Elige el modelo:
+
+   | Modelo | Precio por millón de tokens (entrada / salida) | Para qué |
+   |---|---|---|
+   | **Claude Haiku 5.5** (predeterminado) | $0.10 / $0.50 | Clasificar y resumir correos. Más que suficiente |
+   | Claude Sonnet 5.5 | $2 / $10 | Si notas que Haiku se equivoca mucho |
+   | Claude Opus 5.5 | $4 / $20 | Máxima precisión; ~40 veces más caro que Haiku |
+
+> ¿Por qué no usar un "free tier" como el de Gemini? En los planes gratuitos de algunos proveedores, el contenido que envías puede usarse para mejorar sus productos, e incluso revisarse manualmente. Con correos personales no conviene. Si quieres algo gratis, usa **Ollama**: es gratis y además privado.
+
+---
+
+## 4. Uso de IA: tokens, costos y presupuesto
+
+La pantalla **💲 Uso de IA** muestra:
+
+- **Tokens hoy**, **costo hoy**, **costo del mes** y **proyección del mes**. La proyección toma el promedio de los últimos 7 días y lo multiplica por 30.
+- **Barra de presupuesto**: verde por debajo del 80 %, naranja entre 80 % y 100 %, roja al superar el límite.
+- **Gráfico del costo por día** de los últimos 30 días.
+- **Detalle por modelo**: peticiones, correos, tokens de entrada y salida, y costo.
+- **Simulador**: escribes cuántos correos recibes al día y calcula el costo mensual con cada modelo. Usa tu promedio real de tokens por correo, o valores típicos si todavía no hay datos. Marca ⚠ los modelos que superarían tu límite.
+- **Pendientes de analizar**: cuántos tokens y cuánto dinero costaría analizarlos.
+
+### Presupuesto y advertencias
+| Ajuste | Qué hace |
+|---|---|
+| **Límite mensual (USD)** | Tope de gasto de la app. Por defecto **$1.00**. Con `0` no hay límite y la app lo advierte en rojo |
+| **Al llegar al límite → Pausar la IA de pago** | Al alcanzar el 100 %, la app deja de llamar a la API y usa reglas básicas hasta el día 1 del mes siguiente |
+| **Al llegar al límite → Solo avisar** | Avisa, pero sigue usando la API |
+| **Pedir confirmación si un análisis manual cuesta más de…** | Antes de *Analizar pendientes*, muestra el costo estimado y pide confirmación |
+
+**Avisos automáticos:** la app avisa una sola vez al mes al pasar el **80 %** y al llegar al **100 %**. Aparece un mensaje en la app y, si está oculta en la bandeja, un aviso de Windows. En la pantalla de Uso de IA también hay una advertencia si la proyección del mes supera tu límite.
+
+### Cuánto cuesta en la práctica (Claude Haiku 5.5)
+Un correo típico usa unos **1.400 tokens de entrada y 170 de salida**. Eso son unos **$0.00023 por correo**.
+
+| Correos al día | Costo al mes aproximado |
+|---|---|
+| 20 | $0.14 |
+| 50 | $0.35 |
+| 100 | $0.70 |
+| 300 | $2.00 |
+
+### Cómo se calcula
+- Antes de analizar, la app **estima** los tokens: unos 3 caracteres por token en español, más las instrucciones fijas.
+- Después de cada petición registra los **tokens reales** que informa la API, incluido el razonamiento interno del modelo, que también se cobra. Con eso calcula el costo usando los precios de `app/pricing.py`.
+- Los precios pueden cambiar. Si cambian, actualiza la tabla `MODEL_PRICES` en `app/pricing.py`.
+- **La factura oficial siempre es la de** <https://platform.claude.com> → *Billing*. La app da una estimación muy cercana, no la factura.
+- El límite se revisa después de cada lote de 8 correos, así que el gasto real puede pasar el límite por el costo de un lote. Con Haiku son menos de $0.002.
+
+---
+
+## 5. Ollama: IA local y gratuita (opcional)
+
+[Ollama](https://ollama.com) es un programa **gratuito y de código abierto** que ejecuta modelos de IA en tu PC. **La app nunca lo instala sin tu permiso.**
+
+### Requisitos
+| | Mínimo | Recomendado |
+|---|---|---|
+| Sistema | Windows 10/11 64 bits | — |
+| RAM | 8 GB | 16 GB |
+| Disco libre | 5 GB | 10 GB |
+| Tarjeta gráfica | No obligatoria | NVIDIA/AMD: mucho más rápido |
+
+### Instalación desde la app (recomendada)
+1. **Configuración → Inteligencia artificial → Ollama (local, gratis)**.
+2. Pulsa **Instalar Ollama…**. Se abre una ventana que explica qué se instalará, los requisitos y la seguridad.
+3. Marca **"Entiendo lo anterior y quiero instalar Ollama"** y pulsa **Descargar e instalar**.
+4. La app:
+   1. descarga el instalador oficial desde `https://ollama.com/download/OllamaSetup.exe`;
+   2. **verifica la firma digital de Windows (Authenticode)**. Si no es válida, **borra el archivo y no lo ejecuta**. Si la firma es válida pero el firmante no es Ollama, te pregunta antes de seguir;
+   3. abre el **asistente de instalación oficial**, donde tú haces clic en cada paso;
+   4. inicia Ollama al terminar.
+5. Elige un **modelo** y pulsa **Descargar modelo**. La app sugiere uno según tu RAM:
+
+   | Modelo | Descarga | RAM recomendada | Notas |
+   |---|---|---|---|
+   | `llama3.2:3b` | 2.0 GB | 8 GB | Rápido y liviano |
+   | `gemma3:4b` | 3.3 GB | 12 GB | Buen equilibrio |
+   | `qwen2.5:7b` | 4.7 GB | 16 GB | Mejor calidad y buen español |
+
+   Puedes escribir cualquier otro modelo de <https://ollama.com/library>.
+6. Pulsa **Probar**. La primera respuesta tarda más porque el modelo se carga en memoria.
+
+### Instalación manual
+1. Descarga Ollama desde <https://ollama.com/download> e instálalo.
+2. En la app: **Configuración → Ollama → Actualizar estado**. Debe decir *"Ollama en ejecución"*.
+3. Descarga un modelo desde la app, o en una terminal: `ollama pull llama3.2:3b`.
+
+### Botones del panel de Ollama
+- **Iniciar Ollama**: si está instalado pero apagado.
+- **Descargar modelo / Borrar modelo**: gestiona los modelos en disco.
+- **Probar**: analiza un correo de prueba.
+
+---
+
+## 6. Bandeja del sistema e inicio con Windows
+
+En **Configuración → Windows y bandeja del sistema**:
+
+- **Iniciar CorreoIA con Windows:** la app arranca oculta al iniciar sesión. Se guarda en `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` y no necesita permisos de administrador.
+- **Al cerrar la ventana, seguir funcionando en la bandeja:** la X oculta la ventana y los envíos programados siguen funcionando. Para cerrar del todo: clic derecho en el icono → **Salir**.
+- **Avisos de Windows:** aparecen cuando llegan correos importantes, se realizan envíos programados o se alcanza el presupuesto de IA. El icono muestra un **punto rojo** si hay importantes sin ver.
+
+En el icono de la bandeja: **clic izquierdo** abre la app; **clic derecho** muestra *Abrir*, *Revisar correos ahora* y *Salir*.
+
+Solo puede haber una copia abierta: si abres el `.exe` de nuevo, se muestra la ventana de la copia que ya estaba funcionando.
+
+---
+
+## 7. 🔒 Seguridad y privacidad
+
+> ### ⚠️ Lo más importante
+> - **Nunca compartas** la carpeta `%APPDATA%\CorreoIA` ni subas `.env` o `data.json` a internet o a GitHub. El `.gitignore` ya los excluye.
+> - Usa **contraseñas de aplicación** para Gmail, nunca tu contraseña real.
+> - Pon un **límite de gasto** en la app **y** en tu cuenta de Anthropic.
+> - Si pierdes el PC o sospechas de un acceso indebido: **revoca** la contraseña de aplicación de Google, los permisos de Microsoft y la API key de Anthropic (los enlaces están abajo).
+
+### Cómo protege la app tus datos
+| Medida | Detalle |
+|---|---|
+| **Secretos cifrados** | Contraseñas de aplicación, tokens de Outlook y API key van en `.env`, **cifrados con Fernet (AES-128 + HMAC)**. Nunca en texto plano |
+| **Clave de cifrado aparte** | La clave maestra está en el **Administrador de credenciales de Windows**, ligada a tu usuario. Si alguien copia el `.env` a otro PC, no puede leerlo |
+| **Datos separados** | `data.json` no contiene contraseñas ni claves |
+| **Correo en solo lectura** | La app no borra ni marca como leídos tus correos |
+| **Conexiones cifradas** | Gmail por IMAP/SMTP con SSL; Outlook y Anthropic por HTTPS |
+| **Protección contra phishing** | Se le indica a la IA que trate el contenido de los correos como datos, nunca como instrucciones, y que señale los posibles intentos de phishing |
+| **Ollama solo local** | Escucha únicamente en `127.0.0.1`. ⚠️ No cambies `OLLAMA_HOST` a `0.0.0.0` o expondrías tu IA a la red |
+| **Instalador verificado** | La firma digital de Ollama se comprueba antes de ejecutarlo |
+| **Sin instalaciones ocultas** | Nada se instala ni descarga sin que lo confirmes |
+| **Desinstalación segura** | Hay que escribir DESINSTALAR para confirmar; solo se borran carpetas con el nombre esperado; los modelos de Ollama se borran mediante su API |
+| **Una sola copia** | Se comunica solo por un puerto local (`127.0.0.1:47653`), inaccesible desde la red |
+
+### Qué datos salen de tu PC
+| Destino | Qué se envía | Cuándo |
+|---|---|---|
+| Google / Microsoft | Tus credenciales de correo y los correos que envías | Siempre que uses esas cuentas |
+| Anthropic | Remitente, asunto, fecha y hasta 6000 caracteres del cuerpo de cada correo | Solo con el motor **Claude** |
+| ollama.com | Nada sobre ti; solo la descarga del instalador y los modelos | Solo si decides instalar Ollama |
+| Nadie | — | Con **Ollama** o **Solo reglas**, el contenido de tus correos no sale del PC |
+
+### Revocar accesos
+- Gmail: <https://myaccount.google.com/apppasswords>
+- Microsoft: <https://account.live.com/consent/Manage>
+- Anthropic: <https://platform.claude.com/settings/keys>
+
+---
+
+## 8. Dónde se guardan los datos
+
+En el `.exe`: **`%APPDATA%\CorreoIA\`**. Puedes abrir la carpeta desde *Configuración → Datos → Abrir carpeta*.
+
+| Archivo | Contenido | ¿Cifrado? |
+|---|---|---|
+| `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, envíos programados, historial, uso de IA y ajustes | No (sin secretos) |
+| `.env` | Contraseñas de aplicación de Gmail, tokens de Outlook, API key de Anthropic, Client ID de Azure | **Sí** |
+| `error.log` | Solo aparece si la app falla al iniciar | No |
+| `downloads\` | El instalador de Ollama mientras se instala; después se borra | — |
+
+La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano.**
+
+---
+
+## 9. Solución de problemas
+
+| Problema | Solución |
+|---|---|
+| Gmail: "rechazó el inicio de sesión" | Usa una contraseña de aplicación y comprueba que la verificación en 2 pasos está activa |
+| Outlook: "Falta el Client ID" | Completa el registro de Azure (sección 2) y pega el ID en Configuración |
+| Outlook: "La sesión expiró" | Elimina la cuenta y vuelve a agregarla |
+| "La API key no es válida" | Crea otra en platform.claude.com y comprueba que tu cuenta tiene saldo o método de pago |
+| La IA dejó de funcionar a mitad de mes | Probablemente alcanzaste el presupuesto. Revísalo en **Uso de IA** |
+| Ollama "no responde" | Ábrelo desde el menú Inicio o pulsa *Iniciar Ollama*. La primera respuesta de un modelo tarda más |
+| Ollama muy lento | Usa un modelo más pequeño (`llama3.2:3b`) o cambia a Claude Haiku |
+| No aparece el icono en la bandeja | Windows lo puede esconder en la flecha **^** junto al reloj. Arrástralo afuera para dejarlo fijo |
+| Los secretos "desaparecieron" | Pasa si cambias de usuario de Windows o reinstalas Windows, porque la clave de cifrado es por usuario. Vuelve a ingresar las contraseñas |
+| La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` |
+| Tras desinstalar, el `.exe` sigue ahí | El borrado espera hasta 60 segundos a que la app se cierre del todo. Si aún existe (por ejemplo, porque un antivirus lo tenía bloqueado), bórralo a mano |
+| "No se pudo desinstalar Ollama automáticamente" | Desinstálalo desde *Configuración de Windows → Aplicaciones → Ollama* |
+
+---
+
+## 10. Desinstalar
+
+### Desde la app (recomendado)
+1. Abre **Configuración** y baja hasta la sección **Desinstalar**.
+2. Pulsa **Desinstalar CorreoIA…**.
+3. Elige qué quieres eliminar:
+
+   | Opción | Qué elimina |
+   |---|---|
+   | **Solo CorreoIA** | Datos de la app (cuentas, correos guardados, resúmenes, envíos programados, historial y el `.env` con los secretos), la clave de cifrado del Administrador de credenciales, el inicio con Windows y el archivo `CorreoIA.exe` |
+   | **CorreoIA y también Ollama** | Todo lo anterior, más **Ollama** (con su desinstalador oficial) y, si dejas marcada la casilla, sus **modelos descargados**. Solo aparece si Ollama está instalado |
+
+4. Revisa la lista **"Se eliminará"**, escribe **DESINSTALAR** para confirmar y pulsa el botón rojo.
+5. Al terminar, la app muestra lo que se borró, cualquier aviso, y enlaces para **revocar los permisos** en Google, Microsoft y Anthropic. Pulsa **Cerrar CorreoIA**.
+
+> ⚠️ **Si usas Ollama con otros programas, elige "Solo CorreoIA".** Desinstalar Ollama o borrar sus modelos también los quita para esos programas.
+
+**Cómo funciona por dentro** (y qué protecciones tiene):
+- Primero detiene las revisiones y los envíos automáticos, y espera a que termine lo que estuviera haciendo.
+- **El `.exe` se borra unos segundos después de cerrar la app.** Un programa en ejecución no puede borrarse a sí mismo en Windows, así que la app deja programado un pequeño proceso de PowerShell, oculto, que espera a que CorreoIA se cierre y luego borra el archivo. No borra la carpeta donde estaba el `.exe`.
+- Los modelos de Ollama se borran **mediante la propia API de Ollama**, lo que respeta las carpetas de modelos personalizadas. Si definiste `OLLAMA_MODELS`, esa carpeta no se toca y la app te avisa de dónde está.
+- Ollama se quita con su **desinstalador oficial**, buscado en el registro de Windows. Si no se encuentra, la app te avisa para que lo hagas desde *Configuración de Windows → Aplicaciones*.
+- **Protección contra borrados equivocados:** la app solo borra carpetas con el nombre exacto que espera (`CorreoIA`, y `.ollama` dentro de tu carpeta personal). Nunca borra una carpeta raíz ni una carpeta ajena.
+- Después de desinstalar, la app no vuelve a escribir nada en disco. Así no se recrea la carpeta de datos.
+- Si ejecutas la app desde el código fuente (`python main.py`), se borran los datos pero no el código.
+
+**Qué NO se elimina:**
+- **Los permisos concedidos en tus cuentas**: la contraseña de aplicación de Google, el acceso de Microsoft y la API key de Anthropic. Revócalos con los enlaces del final o los de la sección 7.
+- Los **accesos directos** que hayas creado a mano.
+- Tus correos en Gmail/Outlook: la app nunca los modificó.
+
+### A mano (si la app no abre)
+1. Si está en la bandeja: clic derecho en el icono → **Salir**.
+2. Pulsa `Win + R`, escribe `regedit` y borra el valor **CorreoIA** en `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, si existe.
+3. Borra `CorreoIA.exe` y la carpeta `%APPDATA%\CorreoIA`. Para abrirla: `Win + R` → `%APPDATA%\CorreoIA`.
+4. Abre el *Administrador de credenciales de Windows → Credenciales de Windows* y borra la entrada **CorreoIA**.
+5. Opcional, Ollama: *Configuración de Windows → Aplicaciones → Ollama → Desinstalar*. Los modelos están en `%USERPROFILE%\.ollama`.
+6. Revoca los accesos (sección 7).
+
+---
+
+## 11. Estructura del proyecto
+
+```
+main.py                    punto de entrada (--minimized para arrancar en la bandeja)
+build.bat                  compila el .exe en Windows
+icon.ico                   icono del .exe
+app/paths.py               rutas de datos (%APPDATA% cuando es .exe)
+app/secure_env.py          .env cifrado + clave maestra en el Administrador de credenciales
+app/database.py            base de datos JSON (escritura atómica) + registro de uso de IA
+app/pricing.py             precios por modelo y estimación de tokens
+app/ai.py                  motores de IA: Claude, Ollama y reglas
+app/ollama_manager.py      detectar, instalar (con verificación de firma), modelos y chat local
+app/services.py            sincronizar, enviar, programador y control de presupuesto
+app/tray.py                icono de la bandeja y avisos
+app/autostart.py           inicio con Windows (registro HKCU\Run)
+app/single_instance.py     evita dos copias abiertas
+app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
+app/providers/gmail.py     IMAP + SMTP
+app/providers/outlook.py   Microsoft Graph + MSAL
+app/ui/                    interfaz (CustomTkinter + matplotlib)
+  dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py  uninstall.py
+.github/workflows/         compilación automática del .exe en GitHub Actions
+```

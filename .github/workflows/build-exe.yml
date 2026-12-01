@@ -1,0 +1,27 @@
+name: Compilar CorreoIA.exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt pyinstaller
+      - name: Compilar
+        run: >
+          pyinstaller --noconfirm --onefile --windowed --name CorreoIA
+          --collect-all customtkinter
+          --hidden-import keyring.backends.Windows --hidden-import pystray._win32 --icon icon.ico
+          main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CorreoIA-windows
+          path: dist/CorreoIA.exe

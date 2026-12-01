@@ -1,0 +1,111 @@
+"""Gmail por IMAP (leer) y SMTP (enviar) con contraseña de aplicación.
+
+La contraseña de aplicación se crea en https://myaccount.google.com/apppasswords
+(requiere tener activada la verificación en 2 pasos). No es tu contraseña normal.
+"""
+from __future__ import annotations
+
+import email
+import imaplib
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr, make_msgid
+
+from .base import ProviderError, decode_mime, iso_date, message_body, split_addresses
+
+IMAP_HOST, IMAP_PORT = "imap.gmail.com", 993
+SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
+
+
+class GmailProvider:
+    def __init__(self, address: str, app_password: str, display_name: str = "") -> None:
+        self.address = address
+        self.password = (app_password or "").replace(" ", "")
+        self.display_name = display_name
+
+    # ---------- prueba ----------
+    def test(self) -> None:
+        with self._imap():
+            pass
+        ctx = ssl.create_default_context()
+        try:
+            with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30) as s:
+                s.login(self.address, self.password)
+        except smtplib.SMTPAuthenticationError as e:
+            raise ProviderError("Gmail rechazó el inicio de sesión SMTP. Revisa la contraseña de aplicación.") from e
+
+    # ---------- leer ----------
+    def _imap(self) -> imaplib.IMAP4_SSL:
+        try:
+            conn = imaplib.IMAP4_SSL(IMAP_HOST, IMAP_PORT, ssl_context=ssl.create_default_context(), timeout=30)
+            conn.login(self.address, self.password)
+            return conn
+        except imaplib.IMAP4.error as e:
+            raise ProviderError(
+                "Gmail rechazó el inicio de sesión. Usa una contraseña de aplicación "
+                "(no tu contraseña normal) y verifica que IMAP esté habilitado."
+            ) from e
+        except OSError as e:
+            raise ProviderError(f"No se pudo conectar con Gmail: {e}") from e
+
+    def fetch(self, last_uid: int | None, limit: int = 50,
+              uidvalidity: str | None = None) -> tuple[list[dict], int | None, str | None]:
+        """Devuelve (correos nuevos, último UID visto, UIDVALIDITY de la bandeja)."""
+        with self._imap() as conn:
+            conn.select("INBOX", readonly=True)  # readonly: no marca como leídos
+            # Si el servidor renumeró los mensajes (UIDVALIDITY distinto), los UID guardados ya no sirven
+            current_validity = None
+            typ, resp = conn.response("UIDVALIDITY")
+            if resp and resp[0]:
+                current_validity = resp[0].decode() if isinstance(resp[0], bytes) else str(resp[0])
+            if uidvalidity and current_validity and uidvalidity != current_validity:
+                last_uid = None
+            criteria = f"UID {last_uid + 1}:*" if last_uid else "ALL"
+            typ, data = conn.uid("search", None, criteria)
+            if typ != "OK":
+                raise ProviderError("No se pudo buscar en la bandeja de Gmail.")
+            uids = [int(u) for u in data[0].split()]
+            if last_uid:
+                uids = [u for u in uids if u > last_uid]  # "N:*" siempre incluye el último
+            uids = uids[-limit:]
+            out = []
+            for uid in uids:
+                typ, msg_data = conn.uid("fetch", str(uid), "(BODY.PEEK[])")
+                if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                    continue
+                msg = email.message_from_bytes(msg_data[0][1])
+                out.append({
+                    "uid": str(uid),
+                    "from": decode_mime(msg.get("From")),
+                    "to": decode_mime(msg.get("To")),
+                    "subject": decode_mime(msg.get("Subject")) or "(sin asunto)",
+                    "date": iso_date(msg.get("Date")),
+                    "body": message_body(msg),
+                })
+            new_last = max(uids) if uids else last_uid
+            return out, new_last, current_validity
+
+    # ---------- enviar ----------
+    def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False) -> None:
+        msg = EmailMessage()
+        msg["From"] = formataddr((self.display_name, self.address)) if self.display_name else self.address
+        msg["To"] = ", ".join(split_addresses(to))
+        if cc:
+            msg["Cc"] = ", ".join(split_addresses(cc))
+        msg["Subject"] = subject
+        msg["Message-ID"] = make_msgid(domain=self.address.split("@")[-1])
+        if html:
+            msg.set_content("Este correo requiere un cliente compatible con HTML.")
+            msg.add_alternative(body, subtype="html")
+        else:
+            msg.set_content(body)
+        ctx = ssl.create_default_context()
+        try:
+            with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30) as s:
+                s.login(self.address, self.password)
+                s.send_message(msg)
+        except smtplib.SMTPAuthenticationError as e:
+            raise ProviderError("Gmail rechazó el inicio de sesión SMTP. Revisa la contraseña de aplicación.") from e
+        except (smtplib.SMTPException, OSError) as e:
+            raise ProviderError(f"Error enviando con Gmail: {e}") from e
