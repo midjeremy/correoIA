@@ -21,6 +21,13 @@ jobs:
           --collect-all customtkinter
           --hidden-import keyring.backends.Windows --hidden-import pystray._win32 --icon icon.ico
           main.py
+      - name: Probar el ejecutable en Windows
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\CorreoIA.exe -ArgumentList '--selftest', "$PWD\autoprueba.txt" -Wait -PassThru
+          Get-Content autoprueba.txt
+          if ($p.ExitCode -ne 0) { Write-Error "La autoprueba falló (código $($p.ExitCode))"; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: CorreoIA-windows

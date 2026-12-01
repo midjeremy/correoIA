@@ -1,13 +1,20 @@
 """Punto de entrada de CorreoIA.
 
 Argumentos:
-  --minimized   arranca oculta en la bandeja (lo usa el inicio con Windows)
+  --minimized           arranca oculta en la bandeja (lo usa el inicio con Windows)
+  --selftest [archivo]  comprueba que el ejecutable incluye todo lo necesario y termina
 """
 import sys
 import traceback
 
 
 def main() -> None:
+    if "--selftest" in sys.argv:
+        from app import selftest
+
+        i = sys.argv.index("--selftest")
+        out = sys.argv[i + 1] if len(sys.argv) > i + 1 else None
+        sys.exit(selftest.run(out))
     try:
         from app import single_instance
 
