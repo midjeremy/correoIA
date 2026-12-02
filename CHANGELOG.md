@@ -5,6 +5,13 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.0.2] - 2026-12-02
+### Correcciones
+- Al terminar una actualización automática podía aparecer una ventana de error de Windows ("Failed to remove temporary directory…"). Pasaba porque la versión nueva arrancaba usando la carpeta temporal de la versión anterior. Ahora la versión nueva arranca como un programa independiente.
+- Lo mismo se aplica a la autoprueba que se ejecuta antes de instalar una versión nueva.
+
+> Nota: esta corrección actúa en las actualizaciones *a partir de* la 1.0.2. Al actualizar desde la 1.0.1 todavía puede aparecer ese aviso una última vez; es inofensivo y se puede cerrar.
+
 ## [1.0.1] - 2026-12-02
 Primera actualización de mantenimiento: sirve también para probar el sistema de actualizaciones automáticas.
 
