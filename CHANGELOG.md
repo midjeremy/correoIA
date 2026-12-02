@@ -5,6 +5,11 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.1.1] - 2026-12-02
+### Correcciones
+- Al actualizar desde la versión 1.0.1, la versión nueva podía no abrir y mostrar el error *"No module named '_tkinter'"*. Pasaba porque arrancaba usando la carpeta temporal de la versión anterior, que esta borraba al cerrarse. Ahora, si falta un componente por esa causa, CorreoIA se vuelve a abrir sola con un arranque limpio (una única vez, para evitar bucles).
+- Si te pasó, basta con abrir CorreoIA desde el menú Inicio: la actualización ya estaba instalada.
+
 ## [1.1.0] - 2026-12-02
 ### Novedades
 - **Responder con IA:** desde el detalle de un correo, la IA redacta un borrador de respuesta con el tono que elijas (cordial, formal o breve) y lo que quieras decir. Lo revisas y lo pasas a *Redactar* con un clic. Si el correo parece sospechoso, avisa en lugar de responder.
