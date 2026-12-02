@@ -13,6 +13,7 @@ from ..tray import TrayIcon, make_icon_image
 from ..version import __version__
 from .automations import AutomationsView
 from .common import Toast, run_bg, style_treeview
+from .bulk import BulkView
 from .compose import ComposeView
 from .dashboard import DashboardView
 from .digest import DigestView
@@ -25,6 +26,7 @@ NAV = [
     ("inbox", "📥  Bandeja"),
     ("digest", "☀  Resumen diario"),
     ("compose", "✉  Redactar"),
+    ("bulk", "📨  Envío masivo"),
     ("automations", "🕒  Automatizaciones"),
     ("usage", "💲  Uso de IA"),
     ("settings", "⚙  Configuración"),
@@ -80,6 +82,7 @@ class MainWindow(ctk.CTk):
             "inbox": InboxView(self.content, self),
             "digest": DigestView(self.content, self),
             "compose": ComposeView(self.content, self),
+            "bulk": BulkView(self.content, self),
             "automations": AutomationsView(self.content, self),
             "usage": UsageView(self.content, self),
             "settings": SettingsView(self.content, self),
@@ -297,6 +300,16 @@ class MainWindow(ctk.CTk):
                 if self.is_hidden():
                     self.tray.set_badge(True, f"CorreoIA — {len(important)} importante(s) sin ver")
             self.refresh_all()
+        elif kind == "campaign":
+            if data.get("done") and data.get("note") and "Pausado" in data["note"]:
+                Toast(self, data["note"], "error", 10000)
+                self._notify(data["note"], "Envío masivo en pausa")
+            elif data.get("done") and "sent" in data:
+                msg = f'Envío masivo «{data["name"]}» terminado: {data["sent"]} enviados, {data["failed"]} con error.'
+                Toast(self, msg, "ok" if not data["failed"] else "info", 8000)
+                self._notify(msg, "Envío masivo terminado")
+            if self.current in ("bulk", "automations", "dashboard"):
+                self.refresh_all()
         elif kind == "digest":
             n = len(data["important"])
             msg = (f"Tu resumen del día está listo: {n} correo{'s' if n != 1 else ''} importante{'s' if n != 1 else ''}."

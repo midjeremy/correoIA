@@ -32,6 +32,7 @@ _DEFAULT = {
     "ai_usage": {},      # "AAAA-MM-DD" -> {modelo: {in, out, calls, emails, cost}}
     "learned": {"rules": {}, "examples": []},  # preferencias aprendidas de tus correcciones
     "digests": [],       # resúmenes diarios generados
+    "campaigns": [],     # envíos masivos (con el estado de cada fila)
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -311,6 +312,42 @@ class JsonDB:
     def digests(self) -> list[dict]:
         with self._lock:
             return copy.deepcopy(self.data.get("digests", []))
+
+    # ---------- envíos masivos ----------
+    MAX_CAMPAIGNS = 50
+
+    def add_campaign(self, campaign: dict) -> dict:
+        with self._lock:
+            campaign = {"id": uuid.uuid4().hex[:10], "created": now_iso(), **campaign}
+            self.data.setdefault("campaigns", []).insert(0, campaign)
+            del self.data["campaigns"][self.MAX_CAMPAIGNS:]
+            self.save()
+            return copy.deepcopy(campaign)
+
+    def campaigns(self) -> list[dict]:
+        with self._lock:
+            return copy.deepcopy(self.data.get("campaigns", []))
+
+    def get_campaign(self, campaign_id: str) -> dict | None:
+        with self._lock:
+            c = next((c for c in self.data.get("campaigns", []) if c["id"] == campaign_id), None)
+            return copy.deepcopy(c) if c else None
+
+    def update_campaign(self, campaign_id: str, row_index: int | None = None, row_fields: dict | None = None,
+                        **fields) -> None:
+        with self._lock:
+            for c in self.data.get("campaigns", []):
+                if c["id"] == campaign_id:
+                    c.update(fields)
+                    if row_index is not None and row_fields:
+                        c["rows"][row_index].update(row_fields)
+                    break
+            self.save()
+
+    def remove_campaign(self, campaign_id: str) -> None:
+        with self._lock:
+            self.data["campaigns"] = [c for c in self.data.get("campaigns", []) if c["id"] != campaign_id]
+            self.save()
 
     # ---------- uso de la IA ----------
     def add_ai_usage(self, model: str, tokens_in: int, tokens_out: int, emails: int, cost: float) -> None:

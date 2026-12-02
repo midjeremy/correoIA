@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 from . import secure_env as se
 from . import pricing
+from . import mailmerge
 from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
 from .providers.base import ProviderError, split_addresses
@@ -84,6 +85,12 @@ class MailService:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_auto_check = 0.0
+        self._campaign_threads: dict[str, threading.Thread] = {}
+        self._campaign_stop: dict[str, threading.Event] = {}
+        # Envíos masivos que quedaron a medias (la app se cerró): quedan en pausa para reanudarlos a mano
+        for c in self.db.campaigns():
+            if c.get("status") == "running":
+                self.db.update_campaign(c["id"], status="paused", note="Interrumpido: la app se cerró durante el envío.")
 
     # ------------------------------------------------------------ helpers
     def emit(self, kind: str, data=None) -> None:
@@ -144,6 +151,138 @@ class MailService:
         if an.provider == "claude":
             self.check_budget_warnings()
         return text
+
+    # ------------------------------------------------------------ envío masivo
+    CAMPAIGN_MAX_FAILS = 3  # fallos seguidos antes de pausar (p. ej. contraseña revocada o límite del proveedor)
+
+    def create_campaign(self, name: str, account_id: str, subject: str, body: str,
+                        rows: list[dict], delay: float = 3.0) -> dict:
+        """rows: filas ya validadas (con _email y _status). Solo se envía a las válidas."""
+        valid = [r for r in rows if r.get("_status") == "ok"]
+        if not valid:
+            raise ProviderError("No hay destinatarios válidos.")
+        if not self.db.get_account(account_id):
+            raise ProviderError("La cuenta ya no existe.")
+        stored = [{"email": r["_email"], "vars": {k: v for k, v in r.items() if not str(k).startswith("_")},
+                   "status": "pending", "error": "", "sent_at": ""} for r in valid]
+        return self.db.add_campaign({"name": name, "account_id": account_id, "subject": subject, "body": body,
+                                     "delay": max(0.0, float(delay)), "status": "ready", "note": "",
+                                     "rows": stored, "sent": 0, "failed": 0})
+
+    def send_test(self, account_id: str, subject: str, body: str, row: dict) -> str:
+        """Envía la fila de ejemplo a la propia cuenta, para ver cómo queda."""
+        account = self.db.get_account(account_id)
+        if not account:
+            raise ProviderError("La cuenta ya no existe.")
+        subj = "[PRUEBA] " + mailmerge.render(subject, row)
+        self.provider(account).send(account["email"], subj, mailmerge.render(body, row))
+        self.db.log_sent(account_id, account["email"], subj, True, source="masivo (prueba)")
+        return account["email"]
+
+    def start_campaign(self, campaign_id: str) -> None:
+        if campaign_id in self._campaign_threads and self._campaign_threads[campaign_id].is_alive():
+            return
+        stop = threading.Event()
+        self._campaign_stop[campaign_id] = stop
+        self.db.update_campaign(campaign_id, status="running", note="")
+        t = threading.Thread(target=self._run_campaign, args=(campaign_id, stop), daemon=True, name=f"masivo-{campaign_id}")
+        self._campaign_threads[campaign_id] = t
+        t.start()
+
+    def pause_campaign(self, campaign_id: str) -> None:
+        if campaign_id in self._campaign_stop:
+            self._campaign_stop[campaign_id].set()
+        c = self.db.get_campaign(campaign_id)
+        if c and c["status"] in ("running", "ready"):
+            self.db.update_campaign(campaign_id, status="paused", note="Pausado por ti.")
+
+    def cancel_campaign(self, campaign_id: str) -> None:
+        if campaign_id in self._campaign_stop:
+            self._campaign_stop[campaign_id].set()
+        self.db.update_campaign(campaign_id, status="cancelled", note="Cancelado por ti.")
+
+    def wait_campaign(self, campaign_id: str, timeout: float = 30) -> None:
+        t = self._campaign_threads.get(campaign_id)
+        if t:
+            t.join(timeout)
+
+    def _run_campaign(self, campaign_id: str, stop: threading.Event) -> None:
+        c = self.db.get_campaign(campaign_id)
+        if not c:
+            return
+        account = self.db.get_account(c["account_id"])
+        if not account:
+            self.db.update_campaign(campaign_id, status="paused", note="La cuenta de envío ya no existe.")
+            return
+        try:
+            prov = self.provider(account)
+        except ProviderError as e:
+            self.db.update_campaign(campaign_id, status="paused", note=str(e))
+            self.emit("campaign", {"id": campaign_id, "done": True, "note": str(e)})
+            return
+        fails_in_a_row = 0
+        sent, failed = c.get("sent", 0), c.get("failed", 0)
+        first = True
+        for i, row in enumerate(c["rows"]):
+            if row["status"] != "pending":
+                continue
+            if stop.is_set():
+                return
+            if not first and c["delay"] > 0 and stop.wait(c["delay"]):  # pausa entre correos (anti-spam)
+                return
+            first = False
+            subject = mailmerge.render(c["subject"], row["vars"])
+            body = mailmerge.render(c["body"], row["vars"])
+            try:
+                prov.send(row["email"], subject, body)
+                sent += 1
+                fails_in_a_row = 0
+                self.db.update_campaign(campaign_id, i, {"status": "sent", "error": "", "sent_at": now_iso()}, sent=sent)
+                self.db.log_sent(account["id"], row["email"], subject, True, source="masivo")
+            except Exception as e:  # noqa: BLE001 - se registra y se sigue
+                failed += 1
+                fails_in_a_row += 1
+                self.db.update_campaign(campaign_id, i, {"status": "failed", "error": str(e)}, failed=failed)
+                self.db.log_sent(account["id"], row["email"], subject, False, str(e), source="masivo")
+                if fails_in_a_row >= self.CAMPAIGN_MAX_FAILS:
+                    note = (f"Pausado tras {fails_in_a_row} errores seguidos. Último: {e}. "
+                            "Revisa la cuenta o el límite diario del proveedor y reanúdalo.")
+                    self.db.update_campaign(campaign_id, status="paused", note=note)
+                    self.emit("campaign", {"id": campaign_id, "done": True, "note": note})
+                    return
+            self.emit("campaign", {"id": campaign_id, "done": False})
+        self.db.update_campaign(campaign_id, status="done",
+                                note=f"Terminado: {sent} enviados, {failed} con error.")
+        self.emit("campaign", {"id": campaign_id, "done": True, "sent": sent, "failed": failed, "name": c["name"]})
+
+    def retry_failed(self, campaign_id: str) -> int:
+        c = self.db.get_campaign(campaign_id)
+        if not c:
+            return 0
+        n = 0
+        for i, row in enumerate(c["rows"]):
+            if row["status"] == "failed":
+                self.db.update_campaign(campaign_id, i, {"status": "pending", "error": ""})
+                n += 1
+        if n:
+            self.db.update_campaign(campaign_id, failed=max(0, c.get("failed", 0) - n), status="paused",
+                                    note=f"{n} fila(s) con error listas para reintentar.")
+        return n
+
+    def export_campaign_csv(self, campaign_id: str, path: str) -> None:
+        import csv as _csv
+
+        c = self.db.get_campaign(campaign_id)
+        if not c:
+            raise ProviderError("El envío ya no existe.")
+        labels = {"pending": "Pendiente", "sent": "Enviado", "failed": "Error"}
+        var_cols = list(c["rows"][0]["vars"].keys()) if c["rows"] else []
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:  # utf-8-sig: Excel lo abre bien
+            w = _csv.writer(f, delimiter=";")
+            w.writerow([*var_cols, "estado", "enviado_el", "error"])
+            for r in c["rows"]:
+                w.writerow([*(r["vars"].get(k, "") for k in var_cols), labels.get(r["status"], r["status"]),
+                            r.get("sent_at", ""), r.get("error", "")])
 
     # ------------------------------------------------------------ resumen diario
     def build_digest(self, hours: int = 24) -> dict:
@@ -440,6 +579,10 @@ class MailService:
     def shutdown(self, timeout: float = 30) -> None:
         """Detiene la automatización y espera a que termine lo que esté haciendo (revisión, envío…)."""
         self._stop.set()
+        for ev in self._campaign_stop.values():  # detener envíos masivos (quedan en pausa, reanudables)
+            ev.set()
+        for t in self._campaign_threads.values():
+            t.join(timeout=5)
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout)
         # Esperar también a un análisis o una revisión iniciados a mano

@@ -5,6 +5,17 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.2.0] - 2026-12-02
+### Novedades
+- **Envío masivo desde Excel o CSV** (nueva sección *Envío masivo*):
+  - Importa `.xlsx` o `.csv`, incluidos los CSV con `;` y acentos que guarda Excel en español. Detecta sola la columna de correo y marca los correos inválidos, repetidos o vacíos.
+  - Plantilla con variables a partir de las columnas (`{nombre}`, `{monto}`…) más `{fecha}`, `{hora}`, etc., con botones para insertarlas. Avisa si usas una variable que no existe.
+  - Vista previa del correo de cada destinatario y botón **Enviarme una prueba**.
+  - Un correo individual por destinatario, con pausa configurable entre envíos y aviso del límite diario aproximado de Gmail y Outlook.
+  - Progreso en vivo, con **pausar, reanudar, cancelar** y **reintentar errores**. Se pausa solo tras 3 errores seguidos (por ejemplo, si el proveedor bloquea por límite diario).
+  - Si la app se cierra a mitad de un envío, queda en pausa y se reanuda donde quedó, sin repetir a nadie.
+  - Historial de los envíos y **exportación de resultados a CSV** (se abre con Excel).
+
 ## [1.1.1] - 2026-12-02
 ### Correcciones
 - Al actualizar desde la versión 1.0.1, la versión nueva podía no abrir y mostrar el error *"No module named '_tkinter'"*. Pasaba porque arrancaba usando la carpeta temporal de la versión anterior, que esta borraba al cerrarse. Ahora, si falta un componente por esa causa, CorreoIA se vuelve a abrir sola con un arranque limpio (una única vez, para evitar bucles).

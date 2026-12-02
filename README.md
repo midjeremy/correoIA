@@ -6,6 +6,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Automatiza envíos**: programa fecha y hora, con repetición diaria, en días laborables, semanal o mensual, y variables como `{fecha}`.
 - **Revisa la bandeja sola** cada N minutos.
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
+- **Envío masivo desde Excel o CSV**: un correo personalizado por fila (`{nombre}`, `{monto}`…), con vista previa, progreso y resultados.
 - **Redacta respuestas con IA**: un borrador con el tono que elijas, que revisas antes de enviar.
 - **Aprende de tus correcciones**: si mueves un correo a otra categoría, lo recuerda para ese remitente.
 - **Resumen diario** a la hora que elijas: lo importante y lo urgente, como aviso de Windows y, si quieres, por correo.
@@ -31,6 +32,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 12. [Versiones y actualizaciones](#12-versiones-y-actualizaciones)
 13. [Responder con IA, aprendizaje y resumen diario](#13-responder-con-ia-aprendizaje-y-resumen-diario)
 14. [Desarrollo y pruebas automáticas](#14-desarrollo-y-pruebas-automáticas)
+15. [Envío masivo desde Excel o CSV](#15-envío-masivo-desde-excel-o-csv)
 
 ---
 
@@ -356,6 +358,7 @@ app/tray.py                icono de la bandeja y avisos
 app/autostart.py           inicio con Windows (registro HKCU\Run)
 app/single_instance.py     evita dos copias abiertas
 app/version.py             número de versión (MAYOR.MENOR.PARCHE) y repositorio de Releases
+app/mailmerge.py           envío masivo: leer Excel/CSV, validar y combinar la plantilla
 app/updater.py             buscar, descargar, verificar e instalar versiones nuevas
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 tests/                     pruebas automáticas (pytest)
@@ -364,7 +367,7 @@ app/providers/gmail.py     IMAP + SMTP
 app/providers/outlook.py   Microsoft Graph + MSAL
 app/ui/                    interfaz (CustomTkinter + matplotlib)
   dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py
-  uninstall.py  update_dialog.py  reply_dialog.py  digest.py
+  uninstall.py  update_dialog.py  reply_dialog.py  digest.py  bulk.py
 CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
@@ -482,4 +485,48 @@ python -m pytest
 - **Antes de compilar el `.exe`:** si alguna falla, no se compila ni se publica.
 
 Al publicar una versión, una prueba comprueba además que `CHANGELOG.md` tenga la entrada de la versión de `app/version.py`.
+
+---
+
+## 15. Envío masivo desde Excel o CSV
+
+En la sección **📨 Envío masivo** puedes enviar un correo **personalizado e individual** a cada persona de una lista. Cada destinatario recibe su propio correo y no ve a los demás.
+
+### Paso 1: preparar la lista
+- Un archivo **Excel (`.xlsx`)** o **CSV** donde la **primera fila son los encabezados**:
+
+  | nombre | correo | monto | vencimiento |
+  |---|---|---|---|
+  | Ana Pérez | ana@ejemplo.com | $120 | 15/12/2026 |
+  | Luis Soto | luis@ejemplo.com | $80 | 20/12/2026 |
+
+- Con **Descargar plantilla de ejemplo** obtienes un archivo listo para completar en Excel.
+- Los CSV guardados por Excel en español (separados por `;`, con tildes) se leen bien. En un Excel con varias hojas eliges cuál usar.
+- Hasta **2000 filas** por envío. Las filas vacías se ignoran.
+
+### Paso 2: importar y revisar
+1. **Abrir Excel o CSV…** La app detecta la columna de correo; puedes cambiarla en *Columna con el correo*.
+2. La tabla marca cada fila: **Válido**, **Correo inválido**, **Repetido** o **Sin correo**. **Solo se envía a los válidos**, y a cada dirección una sola vez.
+
+### Paso 3: escribir el mensaje
+- Elige la cuenta **Desde** y escribe el **asunto** y el **mensaje**.
+- Usa **variables** con el nombre de las columnas entre llaves: `{nombre}`, `{monto}`… No importan las mayúsculas. También funcionan `{fecha}`, `{hora}`, `{dia}`, `{mes}` y `{anio}`. Los botones de *Insertar* las agregan donde está el cursor.
+- Si escribes una variable que no coincide con ninguna columna, la app te avisa, porque se enviaría tal cual (por ejemplo `{firma}`).
+- **Vista previa:** con ◀ ▶ recorres los destinatarios y ves exactamente el correo que recibirá cada uno.
+- **Enviarme una prueba:** manda a tu propia cuenta el correo del destinatario mostrado, con el asunto marcado `[PRUEBA]`.
+
+### Paso 4: enviar
+- **Pausa entre correos:** por defecto 3 segundos. Ayuda a no caer en filtros de spam ni en los límites del proveedor.
+- Antes de empezar, la app muestra un resumen: cuántos se enviarán, cuántos se omiten, la duración estimada y un aviso si superas el **límite diario aproximado** (~500 destinatarios en Gmail personal, ~300 en Outlook.com).
+- Durante el envío ves el progreso y puedes **pausar**, **reanudar** o **cancelar**. La app debe estar en marcha, aunque sea en la bandeja.
+- **Si fallan 3 envíos seguidos** (contraseña revocada, límite diario alcanzado…), el envío se **pausa solo** y te avisa. Revisa la causa y pulsa *Reanudar*.
+- **Si cierras la app a mitad de un envío**, al abrirla queda *En pausa*. Con *Reanudar* continúa donde quedó, sin repetir a nadie.
+
+### Resultados
+- En **Envíos masivos** está el historial, con enviados, errores y el detalle de cada envío.
+- **Reintentar errores:** vuelve a dejar pendientes solo los que fallaron. Luego pulsa *Reanudar*.
+- **Exportar resultados:** genera un CSV (se abre con Excel) con cada fila, su estado (*Enviado*, *Error* o *Pendiente*), la hora de envío y el error si lo hubo.
+- Cada correo enviado también aparece en *Automatizaciones → Historial de envíos*, con el origen "masivo".
+
+> ⚠️ **Úsalo con responsabilidad.** Envía solo a personas que esperan tus correos, por ejemplo clientes o contactos que te dieron su dirección. Los envíos masivos no solicitados pueden infringir las leyes contra el spam de tu país y hacer que Google o Microsoft bloqueen tu cuenta.
 
