@@ -21,8 +21,8 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -71,7 +71,7 @@ jobs:
           "$h  CorreoIA.exe" | Out-File -Encoding ascii -NoNewline dist\CorreoIA.exe.sha256
           Write-Host "SHA-256: $h"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CorreoIA-windows
           path: |

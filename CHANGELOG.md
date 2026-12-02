@@ -5,6 +5,13 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.0.1] - 2026-12-02
+Primera actualización de mantenimiento: sirve también para probar el sistema de actualizaciones automáticas.
+
+### Cambios
+- La compilación en GitHub usa las versiones actuales de sus herramientas (checkout, setup-python y upload-artifact v7, con Node.js 24), en lugar de las obsoletas basadas en Node.js 20.
+- Sin cambios en el uso de la app: tus cuentas, correos y configuración se conservan.
+
 ## [1.0.0] - 2026-12-01
 Primera versión estable.
 
