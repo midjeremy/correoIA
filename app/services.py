@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 
 from . import secure_env as se
 from . import pricing
-from .ai import BATCH_SIZE, Analyzer, AIError
+from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
 from .providers.base import ProviderError, split_addresses
 from .providers.gmail import GmailProvider
@@ -105,7 +105,121 @@ class MailService:
             ollama_url=st.get("ollama_url"),
             ollama_model=st.get("ollama_model"),
             on_usage=self.db.add_ai_usage,
+            examples=self.db.learned_examples(15) if st.get("learn_enabled", True) else [],
+            sender_rules=self.db.sender_rules() if st.get("learn_enabled", True) else {},
         )
+
+    def _paid_ai_blocked(self, analyzer: Analyzer) -> bool:
+        return analyzer.provider == "claude" and self.budget_state()["blocked"]
+
+    # ------------------------------------------------------------ aprendizaje
+    def learn(self, keys: list[str], category: str) -> dict:
+        """Corrección manual de categoría. Devuelve {remitentes, otros}: los correos de esos remitentes
+        que todavía tienen otra categoría (para ofrecer aplicarles la regla)."""
+        emails = [e for e in self.db.emails() if e["key"] in set(keys)]
+        self.db.update_emails_bulk({e["key"]: {"category": category, "reason": "Asignado manualmente",
+                                               "manual": True} for e in emails})
+        senders = set()
+        if self.db.settings.get("learn_enabled", True):
+            for e in emails:
+                senders.add(self.db.learn_correction(e, category))
+        others = [e["key"] for e in self.db.emails()
+                  if e["key"] not in set(keys) and sender_address(e.get("from", "")) in senders
+                  and e.get("category") != category and not e.get("manual")]
+        return {"senders": sorted(senders), "others": others}
+
+    def apply_category(self, keys: list[str], category: str) -> None:
+        self.db.update_emails_bulk({k: {"category": category,
+                                        "reason": "Regla aprendida de tus correcciones para este remitente"}
+                                    for k in keys})
+
+    # ------------------------------------------------------------ respuestas sugeridas
+    def draft_reply(self, email: dict, tone: str, instruction: str = "", my_name: str = "") -> str:
+        an = self.analyzer()
+        if not an.uses_ai:
+            raise AIError("Para redactar respuestas hace falta IA: elige Claude u Ollama en Configuración.")
+        if self._paid_ai_blocked(an):
+            raise AIError("Alcanzaste el presupuesto mensual de IA. Súbelo en 'Uso de IA' para seguir.")
+        text = an.draft_reply(email, tone, instruction, my_name)
+        if an.provider == "claude":
+            self.check_budget_warnings()
+        return text
+
+    # ------------------------------------------------------------ resumen diario
+    def build_digest(self, hours: int = 24) -> dict:
+        """Arma el resumen con los correos de las últimas `hours` horas (sin IA)."""
+        since = (datetime.now() - timedelta(hours=hours)).replace(microsecond=0).isoformat()
+        recent = [e for e in self.db.emails() if (e.get("date") or "") >= since]
+        counts = {c: 0 for c in ("importante", "poco_importante", "no_importante", None)}
+        for e in recent:
+            counts[e.get("category")] = counts.get(e.get("category"), 0) + 1
+        important = [{"key": e["key"], "from": e.get("from", ""), "subject": e.get("subject", ""),
+                      "summary": e.get("summary", ""), "date": e.get("date", "")}
+                     for e in recent if e.get("category") == "importante"]
+        return {"created": now_iso(), "date": datetime.now().date().isoformat(), "hours": hours,
+                "total": len(recent), "counts": {str(k): v for k, v in counts.items()},
+                "important": important, "intro": "", "intro_by": ""}
+
+    def generate_digest(self, send_email: bool | None = None) -> dict:
+        digest = self.build_digest()
+        an = self.analyzer()
+        if digest["important"] and an.uses_ai and not self._paid_ai_blocked(an):
+            try:
+                digest["intro"] = an.digest_intro(digest["important"])
+                digest["intro_by"] = an.label
+            except AIError as e:
+                digest["intro_error"] = str(e)
+        self.db.add_digest(digest)
+        self.db.set_setting("last_digest_date", digest["date"])
+        st = self.db.settings
+        if send_email if send_email is not None else st.get("digest_email"):
+            try:
+                self._email_digest(digest)
+                digest["emailed"] = True
+            except Exception as e:  # noqa: BLE001
+                digest["email_error"] = str(e)
+        self.emit("digest", digest)
+        return digest
+
+    def digest_text(self, digest: dict) -> str:
+        c = digest["counts"]
+        lines = [f"Resumen de tus correos — {digest['date']}", ""]
+        if digest.get("intro"):
+            lines += [digest["intro"], ""]
+        lines.append(f"Últimas {digest['hours']} horas: {digest['total']} correos — "
+                     f"{c.get('importante', 0)} importantes, {c.get('poco_importante', 0)} poco importantes, "
+                     f"{c.get('no_importante', 0)} no importantes.")
+        if digest["important"]:
+            lines += ["", "IMPORTANTES:"]
+            for e in digest["important"]:
+                lines.append(f"• {e['subject']} — {e['from']}")
+                if e.get("summary"):
+                    lines.append(f"  {e['summary']}")
+        else:
+            lines += ["", "No llegaron correos importantes."]
+        lines += ["", "— Enviado por CorreoIA"]
+        return "\n".join(lines)
+
+    def _email_digest(self, digest: dict) -> None:
+        accounts = self.db.accounts()
+        acc = self.db.get_account(self.db.settings.get("digest_account") or "") or (accounts[0] if accounts else None)
+        if not acc:
+            raise ProviderError("No hay una cuenta para enviar el resumen.")
+        n = digest["counts"].get("importante", 0)
+        subject = f"Resumen de correos {digest['date']}: {n} importante{'s' if n != 1 else ''}"
+        self.provider(acc).send(acc["email"], subject, self.digest_text(digest))
+        self.db.log_sent(acc["id"], acc["email"], subject, True, source="resumen diario")
+
+    def digest_due(self, now: datetime | None = None) -> bool:
+        st = self.db.settings
+        if not st.get("digest_enabled", True) or not self.db.accounts():
+            return False
+        now = now or datetime.now()
+        try:
+            hh, mm = (int(x) for x in (st.get("digest_time") or "08:00").split(":"))
+        except ValueError:
+            hh, mm = 8, 0
+        return now.time() >= now.replace(hour=hh, minute=mm).time() and st.get("last_digest_date") != now.date().isoformat()
 
     def budget_state(self) -> dict:
         st = self.db.settings
@@ -342,6 +456,9 @@ class MailService:
                 if minutes > 0 and self.db.accounts() and time.time() - self._last_auto_check >= minutes * 60:
                     self._last_auto_check = time.time()
                     self.sync_all()
+                if self.digest_due():
+                    self.sync_all()  # traer lo último antes de resumir
+                    self.generate_digest()
             except Exception:  # noqa: BLE001 - el hilo nunca debe morir
                 traceback.print_exc()
             self._stop.wait(20)

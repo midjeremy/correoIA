@@ -172,7 +172,7 @@ class UsageView(ctk.CTkScrollableFrame):
         else:
             self.pending.configure(text="No hay correos pendientes de analizar.")
 
-        self._draw(u["series"])
+        self._draw_chart(u["series"])
 
         self.table.delete(*self.table.get_children())
         for model, r in sorted(u["month"]["by_model"].items(), key=lambda kv: -kv[1]["cost"]):
@@ -187,7 +187,7 @@ class UsageView(ctk.CTkScrollableFrame):
             self.per_day.insert(0, str(avg))
         self.simulate()
 
-    def _draw(self, series: dict) -> None:
+    def _draw_chart(self, series: dict) -> None:
         dark = ctk.get_appearance_mode() == "Dark"
         bg = "#2b2b2b" if dark else "#dbdbdb"
         fg = "#e6e6e9" if dark else "#1b1b1f"

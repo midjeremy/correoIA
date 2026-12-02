@@ -149,6 +149,25 @@ class OllamaClient:
         if not r.ok:
             raise OllamaError(f"No se pudo borrar el modelo: {r.text[:200]}")
 
+    def chat_text(self, model: str, system: str, user: str) -> tuple[str, int, int]:
+        """Texto libre. Devuelve (texto, tokens_entrada, tokens_salida)."""
+        payload = {
+            "model": model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False,
+            "options": {"temperature": 0.3, "num_ctx": 8192},
+        }
+        try:
+            r = requests.post(self._url("/api/chat"), json=payload, timeout=(10, 300))
+        except requests.RequestException as e:
+            raise OllamaError(f"Ollama no responde: {e}") from e
+        if r.status_code == 404:
+            raise OllamaError(f"El modelo '{model}' no está descargado. Descárgalo en Configuración.")
+        if not r.ok:
+            raise OllamaError(f"Error de Ollama ({r.status_code}): {r.text[:200]}")
+        data = r.json()
+        return (data.get("message") or {}).get("content", ""), data.get("prompt_eval_count", 0), data.get("eval_count", 0)
+
     def chat_json(self, model: str, system: str, user: str, schema: dict) -> tuple[dict, int, int]:
         """Devuelve (json, tokens_entrada, tokens_salida)."""
         payload = {

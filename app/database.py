@@ -30,6 +30,8 @@ _DEFAULT = {
     "sent_log": [],      # {date, account_id, to, subject, ok, error, source}
     "sync_state": {},    # account_id -> {last_uid / last_date}
     "ai_usage": {},      # "AAAA-MM-DD" -> {modelo: {in, out, calls, emails, cost}}
+    "learned": {"rules": {}, "examples": []},  # preferencias aprendidas de tus correcciones
+    "digests": [],       # resúmenes diarios generados
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -46,6 +48,14 @@ _DEFAULT = {
         "budget_warned": "",         # "AAAA-MM:80" / "AAAA-MM:100" para avisar una sola vez
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "llama3.2:3b",
+        "learn_enabled": True,        # aprender de las correcciones manuales de categoría
+        "digest_enabled": True,       # resumen diario
+        "digest_time": "08:00",
+        "digest_email": False,        # enviarme también el resumen por correo
+        "digest_account": "",         # cuenta desde la que se envía (id); vacío = la primera
+        "last_digest_date": "",
+        "reply_tone": "cordial",
+        "reply_signature": "",
         "check_updates": True,        # buscar versiones nuevas automáticamente
         "skipped_version": "",        # versión que el usuario decidió omitir
         "last_update_check": "",
@@ -240,6 +250,67 @@ class JsonDB:
         with self._lock:
             self.data["settings"][name] = value
             self.save()
+
+    # ---------- aprendizaje ----------
+    MAX_EXAMPLES = 30
+
+    def learn_correction(self, email: dict, category: str) -> str:
+        """Guarda una corrección manual: regla por remitente + ejemplo para la IA. Devuelve el remitente."""
+        from .ai import sender_address
+
+        addr = sender_address(email.get("from", ""))
+        with self._lock:
+            learned = self.data.setdefault("learned", {"rules": {}, "examples": []})
+            rule = learned["rules"].get(addr, {"count": 0})
+            learned["rules"][addr] = {"category": category, "count": rule.get("count", 0) + 1,
+                                      "name": email.get("from", ""), "updated": now_iso()}
+            examples = [x for x in learned["examples"]
+                        if not (x.get("from") == email.get("from") and x.get("subject") == email.get("subject"))]
+            examples.insert(0, {"from": email.get("from", ""), "subject": email.get("subject", ""),
+                                "category": category, "date": now_iso()})
+            learned["examples"] = examples[:self.MAX_EXAMPLES]
+            self.save()
+        return addr
+
+    def sender_rules(self) -> dict[str, str]:
+        with self._lock:
+            return {a: r["category"] for a, r in self.data.get("learned", {}).get("rules", {}).items()}
+
+    def learned_rules(self) -> list[dict]:
+        with self._lock:
+            rules = self.data.get("learned", {}).get("rules", {})
+            return sorted(({"address": a, **r} for a, r in rules.items()), key=lambda r: r.get("updated", ""), reverse=True)
+
+    def learned_examples(self, limit: int = 15) -> list[dict]:
+        with self._lock:
+            return [dict(x) for x in self.data.get("learned", {}).get("examples", [])[:limit]]
+
+    def forget_rule(self, address: str) -> None:
+        with self._lock:
+            learned = self.data.setdefault("learned", {"rules": {}, "examples": []})
+            learned["rules"].pop(address, None)
+            from .ai import sender_address
+
+            learned["examples"] = [x for x in learned["examples"] if sender_address(x.get("from", "")) != address]
+            self.save()
+
+    def forget_all(self) -> None:
+        with self._lock:
+            self.data["learned"] = {"rules": {}, "examples": []}
+            self.save()
+
+    # ---------- resúmenes diarios ----------
+    MAX_DIGESTS = 30
+
+    def add_digest(self, digest: dict) -> None:
+        with self._lock:
+            self.data.setdefault("digests", []).insert(0, digest)
+            del self.data["digests"][self.MAX_DIGESTS:]
+            self.save()
+
+    def digests(self) -> list[dict]:
+        with self._lock:
+            return copy.deepcopy(self.data.get("digests", []))
 
     # ---------- uso de la IA ----------
     def add_ai_usage(self, model: str, tokens_in: int, tokens_out: int, emails: int, cost: float) -> None:

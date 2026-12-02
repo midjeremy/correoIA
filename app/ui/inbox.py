@@ -80,7 +80,9 @@ class InboxView(ctk.CTkFrame):
             ctk.CTkButton(actions, text=CATEGORY_LABELS[c], width=10, fg_color=CAT_COLORS[c],
                           hover_color=CAT_COLORS[c], text_color="white",
                           command=lambda cat=c: self.set_category(cat)).pack(side="left", padx=3)
-        ctk.CTkButton(actions2, text="↩ Responder", width=10, command=self.reply).pack(side="right")
+        ctk.CTkButton(actions2, text="✦ Responder con IA", width=10, fg_color="#7048e8", hover_color="#5f3dc4",
+                      command=self.reply_ai).pack(side="right")
+        ctk.CTkButton(actions2, text="↩ Responder", width=10, command=self.reply).pack(side="right", padx=(6, 6))
         ctk.CTkButton(actions2, text="Re-analizar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.reanalyze).pack(side="right", padx=6)
 
@@ -138,12 +140,26 @@ class InboxView(ctk.CTkFrame):
         return list(self.tree.selection())
 
     def set_category(self, cat: str) -> None:
+        from tkinter import messagebox
+
         keys = self._selected_keys()
         if not keys:
             return
-        self.app.service.db.update_emails_bulk({k: {"category": cat, "reason": "Asignado manualmente"} for k in keys})
+        svc = self.app.service
+        result = svc.learn(keys, cat)
         self.refresh()
         self.show_selected()
+        if not result["senders"]:
+            return
+        who = result["senders"][0] if len(result["senders"]) == 1 else f"{len(result['senders'])} remitentes"
+        label = CATEGORY_LABELS[cat]
+        Toast(self.app, f"Aprendido: los correos de {who} se clasificarán como «{label}».", "ok", 6000)
+        if result["others"] and messagebox.askyesno(
+                "Aplicar a otros correos",
+                f"Hay {len(result['others'])} correo(s) más de {who} con otra categoría.\n\n"
+                f"¿Moverlos también a «{label}»?", parent=self):
+            svc.apply_category(result["others"], cat)
+            self.refresh()
 
     def _confirm_cost(self, est: dict, always: bool = False) -> bool:
         """Muestra el costo estimado y pide confirmación. True = continuar."""
@@ -205,6 +221,13 @@ class InboxView(ctk.CTkFrame):
         run_bg(self, self.app.service.analyze_pending,
                lambda n: (self.app.set_status(f"{n} correo(s) analizados."), self.app.refresh_all()),
                lambda err: Toast(self.app, str(err), "error"))
+
+    def reply_ai(self) -> None:
+        sel = self._selected_keys()
+        if sel:
+            from .reply_dialog import ReplyDialog
+
+            ReplyDialog(self.app, self._rows[sel[0]])
 
     def reply(self) -> None:
         sel = self._selected_keys()

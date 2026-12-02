@@ -15,6 +15,7 @@ from .automations import AutomationsView
 from .common import Toast, run_bg, style_treeview
 from .compose import ComposeView
 from .dashboard import DashboardView
+from .digest import DigestView
 from .inbox import InboxView
 from .settings import SettingsView
 from .usage import UsageView
@@ -22,6 +23,7 @@ from .usage import UsageView
 NAV = [
     ("dashboard", "📊  Panel"),
     ("inbox", "📥  Bandeja"),
+    ("digest", "☀  Resumen diario"),
     ("compose", "✉  Redactar"),
     ("automations", "🕒  Automatizaciones"),
     ("usage", "💲  Uso de IA"),
@@ -76,6 +78,7 @@ class MainWindow(ctk.CTk):
         self.views = {
             "dashboard": DashboardView(self.content, self),
             "inbox": InboxView(self.content, self),
+            "digest": DigestView(self.content, self),
             "compose": ComposeView(self.content, self),
             "automations": AutomationsView(self.content, self),
             "usage": UsageView(self.content, self),
@@ -250,7 +253,7 @@ class MainWindow(ctk.CTk):
         self.show("inbox")
         self.views["inbox"].select(key)
 
-    def compose_reply(self, email: dict) -> None:
+    def compose_reply(self, email: dict, body: str = "") -> None:
         import re
 
         m = re.search(r"<([^>]+)>", email["from"])
@@ -259,7 +262,7 @@ class MainWindow(ctk.CTk):
         if not subj.lower().startswith(("re:", "re ")):
             subj = "Re: " + subj
         quoted = "\n".join("> " + line for line in email.get("body", "").splitlines()[:40])
-        body = f"\n\n\nEl {email['date'].replace('T', ' ')[:16]}, {email['from']} escribió:\n{quoted}"
+        body = f"{body}\n\n\nEl {email['date'].replace('T', ' ')[:16]}, {email['from']} escribió:\n{quoted}"
         self.show("compose")
         self.views["compose"].prefill(email["account_id"], to, subj, body)
 
@@ -293,6 +296,14 @@ class MainWindow(ctk.CTk):
                     self._notify(subjects, f"{len(important)} correos importantes nuevos")
                 if self.is_hidden():
                     self.tray.set_badge(True, f"CorreoIA — {len(important)} importante(s) sin ver")
+            self.refresh_all()
+        elif kind == "digest":
+            n = len(data["important"])
+            msg = (f"Tu resumen del día está listo: {n} correo{'s' if n != 1 else ''} importante{'s' if n != 1 else ''}."
+                   if n else "Tu resumen del día está listo: no llegaron correos importantes.")
+            Toast(self, msg, "info", 8000)
+            if self.service.db.settings.get("notifications", True):
+                self.tray.notify(msg + " Abre CorreoIA → Resumen diario.", "CorreoIA")
             self.refresh_all()
         elif kind == "budget":
             Toast(self, data["message"], "error" if data["level"] >= 100 else "info", 10000)

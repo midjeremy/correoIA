@@ -21,7 +21,7 @@ class UninstallDialog(ctk.CTkToplevel):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
-        self.info: dict | None = None
+        self.state_info: dict | None = None
         self.running = False
         self.finished = False
         self.title("Desinstalar CorreoIA")
@@ -42,7 +42,7 @@ class UninstallDialog(ctk.CTkToplevel):
 
     # ------------------------------------------------------------ formulario
     def _build(self, info: dict) -> None:
-        self.info = info
+        self.state_info = info
         self.loading.destroy()
         b = self.body
         ctk.CTkLabel(b, text="Elige qué quieres eliminar:", anchor="w").pack(fill="x", pady=(8, 4))
@@ -106,7 +106,7 @@ class UninstallDialog(ctk.CTkToplevel):
         return uninstaller.Options(
             include_ollama=self.mode.get() == "all",
             delete_models=bool(self.del_models.get()),
-            delete_exe=bool(self.del_exe.get()) if self.info["frozen"] else False,
+            delete_exe=bool(self.del_exe.get()) if self.state_info["frozen"] else False,
         )
 
     def _update(self) -> None:
@@ -114,7 +114,7 @@ class UninstallDialog(ctk.CTkToplevel):
             self.ollama_box.pack(fill="x", pady=(4, 0), after=self._radio_anchor())
         else:
             self.ollama_box.pack_forget()
-        lines = uninstaller.describe(self._selected_options(), self.info)
+        lines = uninstaller.describe(self._selected_options(), self.state_info)
         text_box_set(self.summary, "\n".join(f"• {x}" if not x.startswith("   ") else x for x in lines), readonly=True)
         ok = self.confirm.get().strip().upper() == CONFIRM_WORD
         self.go.configure(state="normal" if ok else "disabled")

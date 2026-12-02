@@ -6,6 +6,9 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Automatiza envíos**: programa fecha y hora, con repetición diaria, en días laborables, semanal o mensual, y variables como `{fecha}`.
 - **Revisa la bandeja sola** cada N minutos.
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
+- **Redacta respuestas con IA**: un borrador con el tono que elijas, que revisas antes de enviar.
+- **Aprende de tus correcciones**: si mueves un correo a otra categoría, lo recuerda para ese remitente.
+- **Resumen diario** a la hora que elijas: lo importante y lo urgente, como aviso de Windows y, si quieres, por correo.
 - Muestra un **panel con gráficos** (correos por día, por categoría, enviados) y una pantalla de **Uso de IA** con tokens, costo y presupuesto.
 - **Avisa cuando hay una versión nueva** y se actualiza sola, verificando el archivo antes de instalarlo.
 - **Se desinstala desde la propia app** (solo CorreoIA, o también Ollama) con un botón en Configuración.
@@ -26,6 +29,8 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 10. [Desinstalar](#10-desinstalar)
 11. [Estructura del proyecto](#11-estructura-del-proyecto)
 12. [Versiones y actualizaciones](#12-versiones-y-actualizaciones)
+13. [Responder con IA, aprendizaje y resumen diario](#13-responder-con-ia-aprendizaje-y-resumen-diario)
+14. [Desarrollo y pruebas automáticas](#14-desarrollo-y-pruebas-automáticas)
 
 ---
 
@@ -248,7 +253,7 @@ Solo puede haber una copia abierta: si abres el `.exe` de nuevo, se muestra la v
 | Destino | Qué se envía | Cuándo |
 |---|---|---|
 | Google / Microsoft | Tus credenciales de correo y los correos que envías | Siempre que uses esas cuentas |
-| Anthropic | Remitente, asunto, fecha y hasta 6000 caracteres del cuerpo de cada correo | Solo con el motor **Claude** |
+| Anthropic | Remitente, asunto, fecha y hasta 6000 caracteres del cuerpo de cada correo; tus correcciones de categoría (remitente, asunto y categoría) como ejemplos; el correo al que respondes y lo que quieres decir; los resúmenes de los importantes para redactar el resumen diario | Solo con el motor **Claude** |
 | ollama.com | Nada sobre ti; solo la descarga del instalador y los modelos | Solo si decides instalar Ollama |
 | Nadie | — | Con **Ollama** o **Solo reglas**, el contenido de tus correos no sale del PC |
 
@@ -265,7 +270,7 @@ En el `.exe`: **`%APPDATA%\CorreoIA\`**. Puedes abrir la carpeta desde *Configur
 
 | Archivo | Contenido | ¿Cifrado? |
 |---|---|---|
-| `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, envíos programados, historial, uso de IA y ajustes | No (sin secretos) |
+| `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, envíos programados, historial, uso de IA, reglas aprendidas, resúmenes diarios y ajustes | No (sin secretos) |
 | `.env` | Contraseñas de aplicación de Gmail, tokens de Outlook, API key de Anthropic, Client ID de Azure | **Sí** |
 | `error.log` | Solo aparece si la app falla al iniciar | No |
 | `downloads\` | El instalador de Ollama mientras se instala; después se borra | — |
@@ -353,11 +358,13 @@ app/single_instance.py     evita dos copias abiertas
 app/version.py             número de versión (MAYOR.MENOR.PARCHE) y repositorio de Releases
 app/updater.py             buscar, descargar, verificar e instalar versiones nuevas
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
+tests/                     pruebas automáticas (pytest)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
 app/providers/gmail.py     IMAP + SMTP
 app/providers/outlook.py   Microsoft Graph + MSAL
 app/ui/                    interfaz (CustomTkinter + matplotlib)
-  dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py  uninstall.py  update_dialog.py
+  dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py
+  uninstall.py  update_dialog.py  reply_dialog.py  digest.py
 CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
@@ -414,4 +421,65 @@ La versión instalada se ve en la barra lateral (`v1.0.0`), en el título de la 
 6. Los usuarios reciben el aviso en su próxima revisión (al abrir la app o en menos de 24 horas).
 
 Si la etiqueta no coincide con la versión del código, falta la entrada del CHANGELOG o esa versión ya existe, la compilación se detiene sin publicar nada. Si la autoprueba falla en Windows, tampoco se publica.
+
+---
+
+## 13. Responder con IA, aprendizaje y resumen diario
+
+Las tres funciones usan el motor de IA que elegiste (Claude u Ollama) y respetan el **presupuesto mensual**: si se agota, la app avisa y no llama a la API de pago. Con Claude Haiku cada respuesta o resumen cuesta fracciones de centavo, y el consumo aparece en *Uso de IA*.
+
+### ✦ Responder con IA
+1. En la **Bandeja**, selecciona un correo y pulsa **✦ Responder con IA**, en el panel de detalle.
+2. Elige el **tono** (Cordial, Formal o Breve) y, si quieres, el nombre con el que firmar. La app recuerda ambos para la próxima vez.
+3. Opcional: escribe **qué quieres responder**, por ejemplo *"acepto la reunión, pero el jueves a las 10"*. Si lo dejas vacío, la IA propone una respuesta adecuada.
+4. Pulsa **Generar borrador**. Puedes editarlo o pulsar **Regenerar**.
+5. **Usar en Redactar** lo pasa a la pantalla de redactar, con el destinatario, el asunto `Re: …` y el correo original citado. **Nada se envía sin que pulses Enviar.**
+
+La IA no inventa fechas, montos ni compromisos: si falta un dato, deja un marcador como `[fecha]`. Si el correo parece phishing, avisa en lugar de redactar una respuesta.
+
+### Aprendizaje de tus correcciones
+- Cuando usas **Mover a:** en un correo, CorreoIA:
+  1. crea una **regla para ese remitente**: sus próximos correos tendrán esa categoría;
+  2. guarda la corrección como **ejemplo para la IA** (las 15 más recientes), para que acierte también con remitentes o tipos de correo parecidos;
+  3. si hay **otros correos de ese remitente** con otra categoría, te pregunta si quieres moverlos también.
+- Las reglas se ven en **Configuración → Aprendizaje de tus correcciones**. Puedes olvidar una regla, olvidarlo todo o desactivar el aprendizaje.
+- Las reglas también funcionan con el motor **Solo reglas** y con **Ollama**.
+
+### ☀ Resumen diario
+- Está en la sección **Resumen diario** de la barra lateral.
+- Cada día, a la hora configurada (por defecto **08:00**), CorreoIA revisa el correo y genera un resumen de las **últimas 24 horas**:
+  - un párrafo de **"Lo más urgente"**, redactado por la IA;
+  - el conteo por categoría;
+  - la lista de **importantes** con su resumen. Un clic en uno lo abre en la Bandeja.
+- Llega como **aviso de Windows**. Si activas **"Enviármelo también por correo"**, también te llega a tu bandeja de entrada desde la cuenta que elijas.
+- Si el PC estaba apagado a esa hora, se genera al abrir la app. Nunca se genera más de uno por día de forma automática; con **Generar ahora** puedes crear uno cuando quieras.
+- Se guardan los **últimos 30 resúmenes** (menú *Ver resumen del*), y con **Copiar texto** puedes copiar uno.
+
+---
+
+## 14. Desarrollo y pruebas automáticas
+
+El proyecto tiene una batería de **pruebas automáticas** en la carpeta `tests/`. Cubren:
+- la base de datos, incluida la lectura simultánea desde varios hilos;
+- el `.env` cifrado y qué pasa si falla el Administrador de credenciales;
+- el programador de envíos;
+- el presupuesto de IA, el análisis por lotes, el aprendizaje, las respuestas sugeridas y el resumen diario;
+- la instancia única, la sincronización de Gmail;
+- las actualizaciones (huella SHA-256, autoprueba, reinicio) y la desinstalación.
+
+Las pruebas **nunca tocan tus datos reales**: usan carpetas temporales, un almacén de claves en memoria y servidores simulados en lugar de las APIs de Anthropic, GitHub y Ollama.
+
+**Ejecutarlas en tu PC:**
+```bash
+pip install -r requirements-dev.txt
+```
+```bash
+python -m pytest
+```
+
+**En GitHub** se ejecutan solas:
+- **En cada cambio** subido a cualquier rama, y en cada *pull request*, en **Windows y Linux** (workflow *Pruebas*).
+- **Antes de compilar el `.exe`:** si alguna falla, no se compila ni se publica.
+
+Al publicar una versión, una prueba comprueba además que `CHANGELOG.md` tenga la entrada de la versión de `app/version.py`.
 

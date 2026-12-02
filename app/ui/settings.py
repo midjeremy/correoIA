@@ -57,12 +57,29 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.ai_box = AISettings(box, app)
         self.ai_box.pack(fill="x")
 
+        st = app.service.db.settings
+
+        # ---------------- aprendizaje
+        box = self._section(4, "Aprendizaje de tus correcciones")
+        ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
+            "Cuando mueves un correo a otra categoría, CorreoIA crea una regla para ese remitente y le muestra tus "
+            "correcciones a la IA como ejemplos, para que acierte también con correos parecidos."
+        )).pack(fill="x", padx=12)
+        self.learn_sw = ctk.CTkSwitch(box, text="Aprender de mis correcciones",
+                                      command=lambda: app.service.db.set_setting("learn_enabled", bool(self.learn_sw.get())))
+        self.learn_sw.pack(anchor="w", padx=12, pady=6)
+        if st.get("learn_enabled", True):
+            self.learn_sw.select()
+        self.rules_box = ctk.CTkFrame(box, fg_color="transparent")
+        self.rules_box.pack(fill="x", padx=12)
+        ctk.CTkButton(box, text="Olvidar todo lo aprendido", width=190, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.forget_all).pack(anchor="w", padx=12, pady=(6, 12))
+
         # ---------------- automatización
-        box = self._section(4, "Automatización")
+        box = self._section(5, "Automatización")
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.pack(fill="x", padx=12, pady=6)
         ctk.CTkLabel(row, text="Revisar correos cada").pack(side="left")
-        st = app.service.db.settings
         self.interval_var = ctk.StringVar(value=str(st.get("auto_check_minutes", 10)))
         ctk.CTkOptionMenu(row, variable=self.interval_var, values=["0", "5", "10", "15", "30", "60"], width=80,
                           command=lambda v: app.service.db.set_setting("auto_check_minutes", int(v))).pack(side="left", padx=6)
@@ -86,7 +103,7 @@ class SettingsView(ctk.CTkScrollableFrame):
                                command=self.set_theme).pack(side="left", padx=6)
 
         # ---------------- Windows / bandeja
-        box = self._section(5, "Windows y bandeja del sistema")
+        box = self._section(6, "Windows y bandeja del sistema")
         self.autostart_sw = ctk.CTkSwitch(box, text="Iniciar CorreoIA con Windows (oculta en la bandeja)",
                                           command=self.toggle_autostart)
         self.autostart_sw.pack(anchor="w", padx=12, pady=6)
@@ -106,7 +123,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.tray_info.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- datos
-        box = self._section(6, "Datos")
+        box = self._section(7, "Datos")
         sec = "Administrador de credenciales de Windows" if app.service.env.uses_keyring else \
             "archivo .master.key (keyring no disponible)"
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text=(
@@ -118,7 +135,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         ctk.CTkButton(box, text="Abrir carpeta", width=120, command=self.open_folder).pack(anchor="w", padx=12, pady=(6, 12))
 
         # ---------------- versión y actualizaciones
-        box = self._section(7, "Acerca de y actualizaciones")
+        box = self._section(8, "Acerca de y actualizaciones")
         ctk.CTkLabel(box, text=f"CorreoIA versión {__version__}", anchor="w",
                      font=ctk.CTkFont(weight="bold")).pack(fill="x", padx=12)
         self.update_sw = ctk.CTkSwitch(box, text="Avisarme cuando haya una versión nueva (se revisa al abrir y una vez al día)",
@@ -138,7 +155,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.update_status.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- desinstalar
-        box = self._section(8, "Desinstalar")
+        box = self._section(9, "Desinstalar")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "Elimina CorreoIA de este PC: datos, secretos cifrados, inicio con Windows y el programa. "
             "Si instalaste Ollama desde la app, también puedes quitarlo junto con sus modelos."
@@ -175,6 +192,37 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.client_id.delete(0, "end")
         self.client_id.insert(0, cid)
         self.ai_box.refresh()
+        self._render_rules()
+
+    def _render_rules(self) -> None:
+        from ..database import CATEGORY_LABELS
+        from .common import CAT_COLORS
+
+        for w in self.rules_box.winfo_children():
+            w.destroy()
+        rules = self.app.service.db.learned_rules()
+        if not rules:
+            ctk.CTkLabel(self.rules_box, text="Aún no hay reglas: se crean al mover un correo con «Mover a:» en la Bandeja.",
+                         text_color=("gray35", "gray65"), anchor="w").pack(fill="x")
+            return
+        for r in rules[:50]:
+            row = ctk.CTkFrame(self.rules_box, fg_color=("gray86", "gray20"), corner_radius=8)
+            row.pack(fill="x", pady=2)
+            ctk.CTkLabel(row, text=r["address"], anchor="w", width=330).pack(side="left", padx=10, pady=6)
+            ctk.CTkLabel(row, text=f"→ {CATEGORY_LABELS.get(r['category'])}", text_color=CAT_COLORS.get(r["category"]),
+                         font=ctk.CTkFont(weight="bold"), anchor="w", width=170).pack(side="left")
+            ctk.CTkLabel(row, text=f"{r.get('count', 1)} corrección(es)", text_color=("gray35", "gray65")).pack(side="left", padx=8)
+            ctk.CTkButton(row, text="Olvidar", width=70, fg_color="transparent", border_width=1,
+                          text_color=("gray10", "gray90"),
+                          command=lambda a=r["address"]: (self.app.service.db.forget_rule(a), self._render_rules())
+                          ).pack(side="right", padx=6)
+
+    def forget_all(self) -> None:
+        from tkinter import messagebox
+
+        if messagebox.askyesno("Olvidar lo aprendido", "¿Borrar todas las reglas y ejemplos aprendidos?", parent=self):
+            self.app.service.db.forget_all()
+            self._render_rules()
 
     def check_updates(self) -> None:
         self.update_btn.configure(state="disabled", text="Buscando…")

@@ -12,7 +12,10 @@ APP_NAME = "CorreoIA"
 
 
 def data_dir() -> Path:
-    if getattr(sys, "frozen", False):
+    override = os.environ.get("CORREOIA_DATA_DIR")  # lo usan las pruebas automáticas
+    if override:
+        path = Path(override)
+    elif getattr(sys, "frozen", False):
         base = os.getenv("APPDATA") or str(Path.home())
         path = Path(base) / APP_NAME
     else:

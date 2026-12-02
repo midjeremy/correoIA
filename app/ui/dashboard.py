@@ -62,8 +62,8 @@ class DashboardView(ctk.CTkFrame):
         ctk.CTkLabel(bottom, text="Importantes recientes", font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=14, pady=(10, 4))
         self.recent = ctk.CTkFrame(bottom, fg_color="transparent")
         self.recent.pack(fill="x", padx=14, pady=(0, 10))
-        self.info = ctk.CTkLabel(self, text="", text_color=("gray35", "gray65"))
-        self.info.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.info_label = ctk.CTkLabel(self, text="", text_color=("gray35", "gray65"))
+        self.info_label.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
     def refresh(self) -> None:
         db = self.app.service.db
@@ -92,7 +92,7 @@ class DashboardView(ctk.CTkFrame):
         accs = db.accounts()
         parts = [f'{account_label(a)}: {st["by_account"].get(a["id"], 0)}' for a in accs]
         sched = st["scheduled_active"]
-        self.info.configure(text=("   |   ".join(parts) or "Agrega una cuenta en Configuración para empezar.")
+        self.info_label.configure(text=("   |   ".join(parts) or "Agrega una cuenta en Configuración para empezar.")
                             + f"   |   Envíos programados activos: {sched}   |   Envíos fallidos: {st['sent_failed']}")
 
     def _draw_charts(self, st: dict) -> None:

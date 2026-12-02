@@ -31,7 +31,7 @@ class UpdateDialog(ctk.CTkToplevel):
     def __init__(self, app, info: dict):
         super().__init__(app)
         self.app = app
-        self.info = info
+        self.info_label = info
         self.busy = False
         self.title("Actualización disponible")
         self.geometry("620x560")
@@ -78,7 +78,7 @@ class UpdateDialog(ctk.CTkToplevel):
         self.install_btn.pack(side="right")
 
     def skip(self) -> None:
-        self.app.service.db.set_setting("skipped_version", self.info["version"])
+        self.app.service.db.set_setting("skipped_version", self.info_label["version"])
         self.app.hide_update_banner()
         self.destroy()
 
@@ -104,7 +104,7 @@ class UpdateDialog(ctk.CTkToplevel):
             self.after(0, lambda: self._set(text, frac))
 
         def work():
-            new_exe = updater.download_and_verify(self.info, progress)
+            new_exe = updater.download_and_verify(self.info_label, progress)
             progress("Instalando…", None)
             return updater.install(new_exe)
 

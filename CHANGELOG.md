@@ -5,6 +5,16 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.1.0] - 2026-12-02
+### Novedades
+- **Responder con IA:** desde el detalle de un correo, la IA redacta un borrador de respuesta con el tono que elijas (cordial, formal o breve) y lo que quieras decir. Lo revisas y lo pasas a *Redactar* con un clic. Si el correo parece sospechoso, avisa en lugar de responder.
+- **Aprende de tus correcciones:** al mover un correo a otra categoría, CorreoIA crea una regla para ese remitente y usa tus correcciones como ejemplos para la IA. También ofrece aplicarla a los demás correos de ese remitente. Las reglas se ven y se pueden olvidar en *Configuración → Aprendizaje*.
+- **Resumen diario:** cada día a la hora que elijas (08:00 por defecto) se genera un resumen con los correos importantes, lo más urgente redactado por la IA y el conteo por categoría. Llega como aviso de Windows y, si quieres, también por correo. Está en la nueva sección *Resumen diario*, con historial de los últimos 30 días.
+
+### Calidad
+- Pruebas automáticas (`tests/`) que GitHub ejecuta en cada cambio y antes de compilar el `.exe`.
+- Corregidos nombres internos que chocaban con los de la librería de la interfaz.
+
 ## [1.0.2] - 2026-12-02
 ### Correcciones
 - Al terminar una actualización automática podía aparecer una ventana de error de Windows ("Failed to remove temporary directory…"). Pasaba porque la versión nueva arrancaba usando la carpeta temporal de la versión anterior. Ahora la versión nueva arranca como un programa independiente.

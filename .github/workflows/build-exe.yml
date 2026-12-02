@@ -47,7 +47,10 @@ jobs:
           "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - name: Instalar dependencias
-        run: pip install -r requirements.txt pyinstaller
+        run: pip install -r requirements-dev.txt pyinstaller
+
+      - name: Pruebas automáticas
+        run: python -m pytest
 
       - name: Compilar
         run: >
