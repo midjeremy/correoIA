@@ -32,6 +32,18 @@ class UpdateError(Exception):
     pass
 
 
+def independent_env() -> dict:
+    """Entorno para abrir otra copia de CorreoIA como programa independiente.
+
+    Un .exe de PyInstaller que abre otra copia de sí mismo le pasa variables internas
+    (_PYI_*, _MEIPASS…). Sin esto, la copia nueva reutiliza la carpeta temporal de la
+    vieja y, al cerrarse la vieja, Windows muestra "Failed to remove temporary directory".
+    """
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI_", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
 def parse_version(text: str) -> tuple[int, int, int]:
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
     if not m:
@@ -145,7 +157,7 @@ def download_and_verify(info: dict, progress=None) -> Path:
     report = Path(tempfile.gettempdir()) / f"correoia-selftest-{info['version']}.txt"
     try:
         result = subprocess.run([str(new_exe), "--selftest", str(report)], timeout=180,
-                                creationflags=_NO_WINDOW, check=False)
+                                creationflags=_NO_WINDOW, check=False, env=independent_env())
     except (OSError, subprocess.SubprocessError) as e:
         new_exe.unlink(missing_ok=True)
         raise UpdateError(f"No se pudo ejecutar la autoprueba de la versión nueva: {e}") from e
@@ -180,7 +192,7 @@ def install(new_exe: Path) -> Path:
 
 def relaunch(exe: Path) -> None:
     detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen([str(exe), "--updated"], creationflags=detached, close_fds=True)
+    subprocess.Popen([str(exe), "--updated"], creationflags=detached, close_fds=True, env=independent_env())
 
 
 def cleanup_after_update() -> None:
