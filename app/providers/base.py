@@ -14,6 +14,20 @@ class ProviderError(Exception):
     pass
 
 
+# Acciones en la bandeja del proveedor (etiquetas/categorías, archivar, marcar leído)
+LABEL_NAMES = {"importante": "Importante", "poco_importante": "Poco importante", "no_importante": "No importante"}
+GMAIL_LABEL_PREFIX = "CorreoIA/"
+OUTLOOK_CATEGORY_PREFIX = "CorreoIA: "
+
+
+def gmail_label(category: str) -> str:
+    return GMAIL_LABEL_PREFIX + LABEL_NAMES[category]
+
+
+def outlook_category(category: str) -> str:
+    return OUTLOOK_CATEGORY_PREFIX + LABEL_NAMES[category]
+
+
 def html_to_text(raw: str) -> str:
     raw = re.sub(r"(?is)<(script|style|head).*?</\1>", " ", raw)
     raw = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", raw)

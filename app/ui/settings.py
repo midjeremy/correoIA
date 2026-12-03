@@ -75,8 +75,31 @@ class SettingsView(ctk.CTkScrollableFrame):
         ctk.CTkButton(box, text="Olvidar todo lo aprendido", width=190, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.forget_all).pack(anchor="w", padx=12, pady=(6, 12))
 
+        # ---------------- acciones en la bandeja
+        box = self._section(5, "Acciones en tu bandeja de Gmail / Outlook")
+        ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
+            "Opcional: CorreoIA puede ordenar también tu bandeja real, no solo la app. Nunca borra correos: "
+            "archivar los quita de Recibidos, pero siguen en «Todos» (Gmail) o en «Archivo» (Outlook)."
+        )).pack(fill="x", padx=12)
+        self.box_switches = {}
+        for key, text in (("box_label", "Etiquetar cada correo según su categoría (Gmail: etiquetas «CorreoIA/…»; Outlook: categorías)"),
+                          ("box_read_unimportant", "Marcar como leídos los «No importante»"),
+                          ("box_archive_unimportant", "Archivar los «No importante» (salen de Recibidos)")):
+            sw = ctk.CTkSwitch(box, text=text, command=lambda k=key: self.toggle_box(k))
+            sw.pack(anchor="w", padx=12, pady=4)
+            if st.get(key):
+                sw.select()
+            self.box_switches[key] = sw
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(6, 2))
+        self.box_btn = ctk.CTkButton(row, text="Aplicar ahora a los correos guardados", width=260, command=self.apply_box_now)
+        self.box_btn.pack(side="left")
+        self.box_status = ctk.CTkLabel(box, text="", anchor="w", justify="left", wraplength=760,
+                                       text_color=("gray35", "gray65"))
+        self.box_status.pack(fill="x", padx=12, pady=(0, 12))
+
         # ---------------- automatización
-        box = self._section(5, "Automatización")
+        box = self._section(6, "Automatización")
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.pack(fill="x", padx=12, pady=6)
         ctk.CTkLabel(row, text="Revisar correos cada").pack(side="left")
@@ -103,7 +126,7 @@ class SettingsView(ctk.CTkScrollableFrame):
                                command=self.set_theme).pack(side="left", padx=6)
 
         # ---------------- Windows / bandeja
-        box = self._section(6, "Windows y bandeja del sistema")
+        box = self._section(7, "Windows y bandeja del sistema")
         self.autostart_sw = ctk.CTkSwitch(box, text="Iniciar CorreoIA con Windows (oculta en la bandeja)",
                                           command=self.toggle_autostart)
         self.autostart_sw.pack(anchor="w", padx=12, pady=6)
@@ -123,7 +146,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.tray_info.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- datos
-        box = self._section(7, "Datos")
+        box = self._section(8, "Datos")
         sec = "Administrador de credenciales de Windows" if app.service.env.uses_keyring else \
             "archivo .master.key (keyring no disponible)"
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text=(
@@ -135,7 +158,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         ctk.CTkButton(box, text="Abrir carpeta", width=120, command=self.open_folder).pack(anchor="w", padx=12, pady=(6, 12))
 
         # ---------------- versión y actualizaciones
-        box = self._section(8, "Acerca de y actualizaciones")
+        box = self._section(9, "Acerca de y actualizaciones")
         ctk.CTkLabel(box, text=f"CorreoIA versión {__version__}", anchor="w",
                      font=ctk.CTkFont(weight="bold")).pack(fill="x", padx=12)
         self.update_sw = ctk.CTkSwitch(box, text="Avisarme cuando haya una versión nueva (se revisa al abrir y una vez al día)",
@@ -155,7 +178,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.update_status.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- desinstalar
-        box = self._section(9, "Desinstalar")
+        box = self._section(10, "Desinstalar")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "Elimina CorreoIA de este PC: datos, secretos cifrados, inicio con Windows y el programa. "
             "Si instalaste Ollama desde la app, también puedes quitarlo junto con sus modelos."
@@ -193,6 +216,56 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.client_id.insert(0, cid)
         self.ai_box.refresh()
         self._render_rules()
+        self._update_box_status()
+
+    def toggle_box(self, key: str) -> None:
+        from tkinter import messagebox
+
+        sw = self.box_switches[key]
+        db = self.app.service.db
+        if sw.get() and not db.settings.get("box_confirmed"):
+            ok = messagebox.askyesno("Acciones en tu bandeja", (
+                "Esto hará cambios en tu bandeja real de Gmail/Outlook (etiquetas, leídos o archivados), "
+                "no solo en CorreoIA.\n\nNunca se borra ningún correo, y todo se puede deshacer desde Gmail u Outlook "
+                "(quitar la etiqueta o mover el correo de vuelta a Recibidos).\n\nSe aplicará a los correos que "
+                "se analicen a partir de ahora; para los que ya tienes, usa «Aplicar ahora».\n\n¿Activar?"), parent=self)
+            if not ok:
+                sw.deselect()
+                return
+            db.set_setting("box_confirmed", True)
+        db.set_setting(key, bool(sw.get()))
+        self._update_box_status()
+
+    def _update_box_status(self) -> None:
+        svc = self.app.service
+        if not svc.box_actions_enabled():
+            self.box_status.configure(text="Desactivado: CorreoIA no modifica tu bandeja.")
+            self.box_btn.configure(state="disabled")
+            return
+        n = svc.pending_box_actions()
+        self.box_btn.configure(state="normal" if n else "disabled",
+                               text=f"Aplicar ahora a {n} correo(s) guardado(s)" if n else "Todo al día")
+        self.box_status.configure(text="Se aplica sola a los correos nuevos después de analizarlos.")
+
+    def apply_box_now(self) -> None:
+        from tkinter import messagebox
+
+        n = self.app.service.pending_box_actions()
+        if not n or not messagebox.askyesno("Aplicar acciones", f"¿Aplicar las acciones a {n} correo(s) en tu bandeja real?",
+                                            parent=self):
+            return
+        self.box_btn.configure(state="disabled", text="Aplicando…")
+
+        def done(res):
+            msg = f"Listo: {res['done']} correo(s) actualizados en tu bandeja."
+            if res["errors"]:
+                msg += f" {len(res['errors'])} con error. Primero: {res['errors'][0]}"
+            Toast(self.app, msg, "error" if res["errors"] and not res["done"] else "ok", 9000)
+            self._update_box_status()
+            self.app.refresh_all()
+
+        run_bg(self, self.app.service.apply_box_actions, done,
+               lambda e: (Toast(self.app, str(e), "error", 8000), self._update_box_status()))
 
     def _render_rules(self) -> None:
         from ..database import CATEGORY_LABELS

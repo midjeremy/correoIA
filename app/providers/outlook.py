@@ -11,10 +11,11 @@ from __future__ import annotations
 import msal
 import requests
 
-from .base import MAX_BODY_CHARS, ProviderError, html_to_text, split_addresses
+from .base import MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, html_to_text, outlook_category, split_addresses
 
 AUTHORITY = "https://login.microsoftonline.com/common"  # cuentas personales y de trabajo
 SCOPES = ["Mail.Read", "Mail.Send", "User.Read"]
+WRITE_SCOPES = ["Mail.ReadWrite"]  # solo para acciones en la bandeja (categorías, archivar, marcar leído)
 GRAPH = "https://graph.microsoft.com/v1.0"
 
 
@@ -35,7 +36,7 @@ class OutlookProvider:
 
     # ---------- autenticación ----------
     def start_device_login(self) -> dict:
-        flow = self.app.initiate_device_flow(scopes=SCOPES)
+        flow = self.app.initiate_device_flow(scopes=SCOPES + WRITE_SCOPES)
         if "user_code" not in flow:
             raise ProviderError(f"No se pudo iniciar el inicio de sesión: {flow.get('error_description', flow)}")
         return flow  # flow["user_code"], flow["verification_uri"], flow["message"]
@@ -49,17 +50,21 @@ class OutlookProvider:
         claims = result.get("id_token_claims") or {}
         return claims.get("preferred_username") or self.address
 
-    def _token(self) -> str:
+    def _token(self, scopes: list[str] | None = None) -> str:
         accounts = self.app.get_accounts(username=self.address) or self.app.get_accounts()
         if accounts:
-            result = self.app.acquire_token_silent(SCOPES, account=accounts[0])
+            result = self.app.acquire_token_silent(scopes or SCOPES, account=accounts[0])
             if result and "access_token" in result:
                 self._persist()
                 return result["access_token"]
+        if scopes == WRITE_SCOPES:
+            raise ProviderError("Para modificar tu bandeja de Outlook hace falta el permiso Mail.ReadWrite: "
+                                "elimina la cuenta en Configuración y vuelve a agregarla.")
         raise ProviderError("La sesión de Outlook expiró. Vuelve a iniciar sesión en Configuración.")
 
-    def _request(self, method: str, path: str, headers: dict | None = None, **kw) -> requests.Response:
-        headers = {"Authorization": f"Bearer {self._token()}", **(headers or {})}
+    def _request(self, method: str, path: str, headers: dict | None = None, scopes: list[str] | None = None,
+                 **kw) -> requests.Response:
+        headers = {"Authorization": f"Bearer {self._token(scopes)}", **(headers or {})}
         try:
             r = requests.request(method, GRAPH + path, headers=headers, timeout=30, **kw)
         except requests.RequestException as e:
@@ -106,6 +111,31 @@ class OutlookProvider:
                 "body": body.strip()[:MAX_BODY_CHARS],
             })
         return out, newest
+
+    # ---------- acciones en la bandeja ----------
+    def apply_actions(self, items: list[dict], expected_validity: str | None = None) -> dict[str, str]:
+        """Categorías de Outlook, marcar leído y archivar (mover a la carpeta Archivo). Nunca borra."""
+        results: dict[str, str] = {}
+        for it in items:
+            mid = it["uid"]
+            try:
+                if it.get("label"):
+                    r = self._request("GET", f"/me/messages/{mid}", params={"$select": "categories"}, scopes=WRITE_SCOPES)
+                    cats = [c for c in r.json().get("categories", []) if not c.startswith(OUTLOOK_CATEGORY_PREFIX)]
+                    self._request("PATCH", f"/me/messages/{mid}", json={"categories": [*cats, outlook_category(it["label"])]},
+                                  scopes=WRITE_SCOPES)
+                if it.get("read"):
+                    self._request("PATCH", f"/me/messages/{mid}", json={"isRead": True}, scopes=WRITE_SCOPES)
+                if it.get("archive"):
+                    self._request("POST", f"/me/messages/{mid}/move", json={"destinationId": "archive"}, scopes=WRITE_SCOPES)
+                results[mid] = ""
+            except ProviderError as e:
+                results[mid] = str(e)
+                if "Mail.ReadWrite" in str(e):  # falta el permiso: no tiene sentido seguir
+                    for rest in items:
+                        results.setdefault(rest["uid"], str(e))
+                    break
+        return results
 
     # ---------- enviar ----------
     def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False) -> None:

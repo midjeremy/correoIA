@@ -67,12 +67,45 @@ jobs:
           Get-Content autoprueba.txt
           if ($p.ExitCode -ne 0) { Write-Error "La autoprueba falló (código $($p.ExitCode))"; exit 1 }
 
-      - name: Calcular huella SHA-256
+      - name: Crear instalador (Inno Setup)
         shell: pwsh
         run: |
-          $h = (Get-FileHash dist\CorreoIA.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  CorreoIA.exe" | Out-File -Encoding ascii -NoNewline dist\CorreoIA.exe.sha256
-          Write-Host "SHA-256: $h"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DMyAppVersion=${{ steps.meta.outputs.version }}" installer\CorreoIA.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error "No se pudo compilar el instalador"; exit 1 }
+          Copy-Item "dist\CorreoIA-Setup-${{ steps.meta.outputs.version }}.exe" dist\CorreoIA-Setup.exe
+
+      - name: Probar el instalador en Windows (instalar, autoprueba, desinstalar)
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $dir = "$env:LOCALAPPDATA\Programs\CorreoIA"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{2BD747B2-D7FD-41DC-94BF-063B38F00E24}_is1"
+          Start-Process dist\CorreoIA-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/MERGETASKS=!desktopicon' -Wait
+          if (-not (Test-Path "$dir\CorreoIA.exe")) { Write-Error "El instalador no copió CorreoIA.exe"; exit 1 }
+          $reg = Get-ItemProperty $key -ErrorAction Stop
+          Write-Host "Registrado en Agregar o quitar programas: $($reg.DisplayName) $($reg.DisplayVersion)"
+          if ($reg.DisplayVersion -ne "${{ steps.meta.outputs.version }}") { Write-Error "Versión registrada incorrecta"; exit 1 }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\CorreoIA.lnk")) { Write-Error "Falta el acceso directo del menú Inicio"; exit 1 }
+          $p = Start-Process "$dir\CorreoIA.exe" -ArgumentList '--selftest', "$PWD\autoprueba-instalada.txt" -Wait -PassThru
+          Get-Content autoprueba-instalada.txt | Select-Object -Last 1
+          if ($p.ExitCode -ne 0) { Write-Error "La autoprueba del programa instalado falló"; exit 1 }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Test-Path "$dir\CorreoIA.exe") -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+          if (Test-Path "$dir\CorreoIA.exe") { Write-Error "La desinstalación no quitó CorreoIA.exe"; exit 1 }
+          if (Test-Path $key) { Write-Error "La desinstalación no quitó la entrada de Agregar o quitar programas"; exit 1 }
+          Write-Host "Instalación y desinstalación correctas"
+
+      - name: Calcular huellas SHA-256
+        shell: pwsh
+        run: |
+          foreach ($f in 'CorreoIA.exe', 'CorreoIA-Setup.exe') {
+            $h = (Get-FileHash "dist\$f" -Algorithm SHA256).Hash.ToLower()
+            "$h  $f" | Out-File -Encoding ascii -NoNewline "dist\$f.sha256"
+            Write-Host "SHA-256 de ${f}: $h"
+          }
 
       - uses: actions/upload-artifact@v7
         with:
@@ -80,6 +113,8 @@ jobs:
           path: |
             dist/CorreoIA.exe
             dist/CorreoIA.exe.sha256
+            dist/CorreoIA-Setup.exe
+            dist/CorreoIA-Setup.exe.sha256
 
       - name: Publicar Release
         if: steps.meta.outputs.publish == 'true'
@@ -90,5 +125,6 @@ jobs:
           $v = "${{ steps.meta.outputs.version }}"
           python -c "import re,sys; t=open('CHANGELOG.md',encoding='utf-8').read(); m=re.search(r'^## \[' + re.escape(sys.argv[1]) + r'\][^\n]*\n(.*?)(?=^## \[|\Z)', t, re.S|re.M); open('notas.md','w',encoding='utf-8').write(m.group(1).strip() if m else '')" $v
           $hash = (Get-Content dist\CorreoIA.exe.sha256).Split(' ')[0]
-          Add-Content notas.md "`n`n---`nSHA-256 de CorreoIA.exe: ``$hash``"
-          gh release create "v$v" dist/CorreoIA.exe dist/CorreoIA.exe.sha256 --target "${{ github.sha }}" --title "CorreoIA v$v" --notes-file notas.md
+          $hashSetup = (Get-Content dist\CorreoIA-Setup.exe.sha256).Split(' ')[0]
+          Add-Content notas.md "`n`n---`n**Instalar por primera vez:** descarga ``CorreoIA-Setup.exe``. Si ya tienes CorreoIA, se actualiza sola desde la app.`n`nSHA-256 de CorreoIA-Setup.exe: ``$hashSetup```nSHA-256 de CorreoIA.exe: ``$hash``"
+          gh release create "v$v" dist/CorreoIA-Setup.exe dist/CorreoIA-Setup.exe.sha256 dist/CorreoIA.exe dist/CorreoIA.exe.sha256 --target "${{ github.sha }}" --title "CorreoIA v$v" --notes-file notas.md

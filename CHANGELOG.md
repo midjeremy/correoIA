@@ -5,6 +5,19 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.3.0] - 2026-12-03
+### Novedades
+- **Acciones en tu bandeja de Gmail / Outlook** (opcionales, desactivadas por defecto; *Configuración → Acciones en tu bandeja*):
+  - Etiquetar cada correo en Gmail según su categoría (`CorreoIA/Importante`, `CorreoIA/Poco importante`, `CorreoIA/No importante`) o, en Outlook, con una categoría. Si corriges la categoría en la app, la etiqueta se actualiza.
+  - Marcar como leídos y/o archivar los "No importante". Archivar solo los quita de Recibidos: **nunca se borra ningún correo**.
+  - Se aplica sola a los correos nuevos tras analizarlos, y con **Aplicar ahora** a los que ya tienes. En la Bandeja hay botones **🗄 Archivar** y **✓ Leído**.
+  - Por seguridad, si Gmail renumeró la bandeja no se toca ningún correo.
+- **Instalador de Windows** (`CorreoIA-Setup.exe`): sin permisos de administrador, con acceso directo en el menú Inicio (y opcionalmente en el escritorio), opción de iniciar con Windows y entrada en **Agregar o quitar programas**. Al desinstalar desde ahí pregunta si borrar también tus datos. Las actualizaciones automáticas mantienen al día la versión que muestra Windows, y "Desinstalar" desde la app usa el desinstalador oficial.
+- GitHub instala y desinstala el instalador de prueba en Windows antes de publicar cada versión.
+
+### Notas
+- Las cuentas de Outlook agregadas antes de esta versión necesitan volver a agregarse para conceder el permiso de modificar la bandeja (Mail.ReadWrite). Leer y enviar siguen funcionando sin cambios.
+
 ## [1.2.0] - 2026-12-02
 ### Novedades
 - **Envío masivo desde Excel o CSV** (nueva sección *Envío masivo*):

@@ -243,3 +243,35 @@ def test_uninstall_removes_data_and_stops_writing(service, data_dir):
     service.db.set_setting("theme", "light")
     service.env.set("X", "y")
     assert not data_dir.exists()
+
+
+# ---------------------------------------------------------------- instalador de Windows
+def test_installer_script_matches_app_identity():
+    """El AppId del instalador y el de la app deben coincidir (actualizar versión y desinstalar)."""
+    from app.version import INSTALLER_APP_ID, INSTALLER_UNINSTALL_KEY
+
+    iss = (Path(__file__).resolve().parent.parent / "installer" / "CorreoIA.iss").read_text(encoding="utf-8")
+    assert f"AppId={{{{{INSTALLER_APP_ID}}}" in iss
+    assert INSTALLER_UNINSTALL_KEY.endswith(f"{{{INSTALLER_APP_ID}}}_is1")
+    assert r"DefaultDirName={localappdata}\Programs\{#MyAppName}" in iss  # misma carpeta que el script manual
+    assert "PrivilegesRequired=lowest" in iss  # sin permisos de administrador
+    assert "UninstallSilent()" in iss  # en silencio (desde la app) no pregunta por los datos
+
+
+def test_update_installer_registry_is_harmless_without_installer():
+    assert updater.update_installer_registry("9.9.9") in (True, False)
+
+
+def test_in_app_uninstall_uses_official_uninstaller_when_installed(service, data_dir, tmp_path, monkeypatch):
+    exe = tmp_path / "Programs" / "CorreoIA" / "CorreoIA.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    (exe.parent / "unins000.exe").write_bytes(b"MZ")
+    monkeypatch.setattr(uninstaller, "exe_path", lambda: exe)
+    monkeypatch.setattr(uninstaller, "IS_WINDOWS", True)
+    scheduled = []
+    monkeypatch.setattr(uninstaller, "_schedule_after_exit", scheduled.append)
+    monkeypatch.setattr(uninstaller, "_schedule_self_delete", lambda e: scheduled.append("borrado directo"))
+    report = uninstaller.run(service, uninstaller.Options(delete_exe=True), lambda _t: None)
+    assert len(scheduled) == 1 and "unins000.exe" in scheduled[0] and "/VERYSILENT" in scheduled[0]
+    assert any("Agregar o quitar programas" in r for r in report["removed"])

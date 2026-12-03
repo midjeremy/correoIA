@@ -152,6 +152,84 @@ class MailService:
             self.check_budget_warnings()
         return text
 
+    # ------------------------------------------------------------ acciones en la bandeja (Gmail/Outlook)
+    def box_actions_enabled(self) -> bool:
+        st = self.db.settings
+        return bool(st.get("box_label") or st.get("box_archive_unimportant") or st.get("box_read_unimportant"))
+
+    def _desired_actions(self, e: dict) -> dict:
+        st = self.db.settings
+        state = e.get("box_state") or {}
+        cat = e.get("category")
+        if state.get("archived") or not cat:
+            return {}
+        act = {}
+        if st.get("box_label") and state.get("label") != cat:
+            act["label"] = cat
+        if cat == "no_importante":
+            if st.get("box_read_unimportant") and not state.get("read"):
+                act["read"] = True
+            if st.get("box_archive_unimportant"):
+                act["archive"] = True
+        return act
+
+    def pending_box_actions(self) -> int:
+        return sum(1 for e in self.db.emails() if self._desired_actions(e))
+
+    def apply_box_actions(self, keys: list[str] | None = None, manual: dict | None = None) -> dict:
+        """Aplica en Gmail/Outlook las acciones que tocan (según los ajustes) o las indicadas en `manual`
+        (p. ej. {"archive": True}). Devuelve {done, errors}. Nunca borra correos."""
+        wanted = set(keys) if keys is not None else None
+        by_account: dict[str, list[tuple[dict, dict]]] = {}
+        for e in self.db.emails():
+            if wanted is not None and e["key"] not in wanted:
+                continue
+            if manual is not None:
+                if (e.get("box_state") or {}).get("archived"):
+                    continue
+                act = dict(manual)
+            else:
+                act = self._desired_actions(e)
+            if act:
+                by_account.setdefault(e["account_id"], []).append((e, act))
+        done, errors = 0, []
+        for account_id, pairs in by_account.items():
+            account = self.db.get_account(account_id)
+            if not account:
+                continue
+            try:
+                prov = self.provider(account)
+                validity = self.db.sync_state(account_id).get("uidvalidity") if account["type"] == "gmail" else None
+                results = prov.apply_actions([{"uid": e["uid"], **act} for e, act in pairs], validity)
+            except Exception as ex:  # noqa: BLE001
+                errors.append(f"{account['email']}: {ex}")
+                continue
+            updates = {}
+            for e, act in pairs:
+                err = results.get(str(e["uid"]), "sin respuesta")
+                if err:
+                    errors.append(f"{e['subject'][:40]}: {err}")
+                    continue
+                state = dict(e.get("box_state") or {})
+                if act.get("label"):
+                    state["label"] = act["label"]
+                if act.get("read"):
+                    state["read"] = True
+                if act.get("archive"):
+                    state["archived"] = True
+                updates[e["key"]] = {"box_state": state}
+                done += 1
+            if updates:
+                self.db.update_emails_bulk(updates)
+        return {"done": done, "errors": errors[:20]}
+
+    def _auto_box_actions(self, keys: list[str]) -> None:
+        if not keys or not self.box_actions_enabled():
+            return
+        result = self.apply_box_actions(keys)
+        if result["errors"]:
+            self.emit("error", "Acciones en tu bandeja: " + result["errors"][0])
+
     # ------------------------------------------------------------ envío masivo
     CAMPAIGN_MAX_FAILS = 3  # fallos seguidos antes de pausar (p. ej. contraseña revocada o límite del proveedor)
 
@@ -531,6 +609,10 @@ class MailService:
         if rest:
             results.update(Analyzer("rules").analyze(rest))
         self.db.update_emails_bulk(results)
+        try:
+            self._auto_box_actions(list(results))
+        except Exception as ex:  # noqa: BLE001 - nunca debe impedir el análisis
+            self.emit("error", f"Acciones en tu bandeja: {ex}")
         return len(results)
 
     def reanalyze(self, keys: list[str]) -> int:

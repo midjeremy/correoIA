@@ -20,7 +20,7 @@ from pathlib import Path
 import requests
 
 from .paths import data_dir
-from .version import GITHUB_REPO, __version__
+from .version import GITHUB_REPO, INSTALLER_UNINSTALL_KEY, __version__
 
 API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -188,6 +188,21 @@ def install(new_exe: Path) -> Path:
         os.replace(old, current)  # deshacer: el programa sigue como estaba
         raise UpdateError(f"No se pudo instalar la versión nueva: {e}") from e
     return current
+
+
+def update_installer_registry(version: str) -> bool:
+    """Si la app se instaló con el instalador, actualiza la versión en "Agregar o quitar programas"."""
+    if not sys.platform.startswith("win"):
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, INSTALLER_UNINSTALL_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, version)
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "CorreoIA")
+        return True
+    except OSError:
+        return False  # instalada a mano (sin instalador): no hay nada que actualizar
 
 
 def relaunch(exe: Path) -> None:

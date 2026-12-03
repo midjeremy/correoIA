@@ -49,6 +49,7 @@ def collect_info(ollama_url: str | None = None) -> dict:
                  else om.folder_size_gb(om.models_dir()))
     return {
         "frozen": is_frozen(),
+        "inno": inno_uninstaller() is not None,
         "exe": str(exe_path()) if is_frozen() else None,
         "data_dir": str(data_dir()),
         "autostart": autostart.is_enabled(),
@@ -73,6 +74,8 @@ def describe(opts: Options, info: dict) -> list[str]:
         items.append("Inicio automático con Windows")
     if info["frozen"] and opts.delete_exe:
         items.append(f"El programa: {info['exe']}")
+        if info.get("inno"):
+            items.append("Accesos directos y la entrada en «Agregar o quitar programas»")
     if opts.include_ollama:
         if opts.delete_models:
             gb = info["ollama_models_gb"]
@@ -106,6 +109,32 @@ def _safe_rmtree(path: Path, allowed_names: set[str], must_be_in: Path | None = 
             return True
         time.sleep(1)
     return not path.exists()
+
+
+def inno_uninstaller() -> Path | None:
+    """Desinstalador del instalador de Windows (unins000.exe), si la app se instaló con él."""
+    exe = exe_path()
+    if exe and (exe.parent / "unins000.exe").exists():
+        return exe.parent / "unins000.exe"
+    return None
+
+
+def _schedule_after_exit(command: str) -> None:
+    """Ejecuta un comando de PowerShell en cuanto CorreoIA se cierre (proceso oculto e independiente)."""
+    pids = ",".join(str(p) for p in {os.getpid(), os.getppid()})
+    script = f"Wait-Process -Id {pids} -Timeout 60 -ErrorAction SilentlyContinue; {command}"
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode()  # admite rutas con tildes o ñ
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(powershell), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                      "-EncodedCommand", encoded], creationflags=detached, close_fds=True)
+
+
+def _schedule_inno_uninstall(uninstaller: Path) -> None:
+    """El desinstalador oficial quita el .exe, los accesos directos y la entrada de "Agregar o quitar programas".
+    En modo silencioso no pregunta por los datos (CorreoIA ya los borró)."""
+    literal = str(uninstaller).replace("'", "''")
+    _schedule_after_exit(f"Start-Process -FilePath '{literal}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'")
 
 
 def _schedule_self_delete(exe: Path) -> None:
@@ -202,7 +231,15 @@ def run(service, opts: Options, log) -> dict:
         warnings.append(str(e))
 
     exe = exe_path()
-    if exe and opts.delete_exe:
+    inno = inno_uninstaller()
+    if exe and opts.delete_exe and inno and IS_WINDOWS:
+        try:
+            _schedule_inno_uninstall(inno)
+            removed.append("El programa, sus accesos directos y su entrada en «Agregar o quitar programas», al cerrarse")
+            log("✔ El desinstalador de Windows terminará de quitar CorreoIA al cerrar la app")
+        except OSError as e:
+            warnings.append(f"No se pudo iniciar el desinstalador de Windows ({inno}): {e}")
+    elif exe and opts.delete_exe:
         if IS_WINDOWS:
             try:
                 _schedule_self_delete(exe)

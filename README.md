@@ -6,6 +6,8 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Automatiza envíos**: programa fecha y hora, con repetición diaria, en días laborables, semanal o mensual, y variables como `{fecha}`.
 - **Revisa la bandeja sola** cada N minutos.
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
+- **Ordena tu bandeja real** (opcional): etiquetas en Gmail según la categoría y archivar o marcar como leídos los "No importante".
+- **Instalador de Windows** con acceso directo y entrada en "Agregar o quitar programas".
 - **Envío masivo desde Excel o CSV**: un correo personalizado por fila (`{nombre}`, `{monto}`…), con vista previa, progreso y resultados.
 - **Redacta respuestas con IA**: un borrador con el tono que elijas, que revisas antes de enviar.
 - **Aprende de tus correcciones**: si mueves un correo a otra categoría, lo recuerda para ese remitente.
@@ -33,12 +35,23 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 13. [Responder con IA, aprendizaje y resumen diario](#13-responder-con-ia-aprendizaje-y-resumen-diario)
 14. [Desarrollo y pruebas automáticas](#14-desarrollo-y-pruebas-automáticas)
 15. [Envío masivo desde Excel o CSV](#15-envío-masivo-desde-excel-o-csv)
+16. [Acciones en tu bandeja de Gmail / Outlook](#16-acciones-en-tu-bandeja-de-gmail--outlook)
 
 ---
 
 ## 1. Instalación
 
-### Opción A: crear el `.exe` en tu PC (recomendada)
+### Opción A: instalador de Windows (recomendada)
+1. Entra a <https://github.com/midjeremy/correoIA/releases/latest> y descarga **`CorreoIA-Setup.exe`**.
+2. Ábrelo. Si Windows muestra *"Windows protegió su PC"*: *Más información → Ejecutar de todas formas*.
+3. Sigue el asistente. No pide permisos de administrador. Puedes elegir:
+   - crear un acceso directo en el escritorio;
+   - **iniciar CorreoIA con Windows**.
+4. Listo: CorreoIA queda en el menú Inicio y en *Configuración de Windows → Aplicaciones* ("Agregar o quitar programas").
+
+Se instala en `%LOCALAPPDATA%\Programs\CorreoIA`, la misma carpeta que usaba el script de PowerShell. Si ya tenías CorreoIA instalada a mano, el instalador la reemplaza y **conserva tus cuentas y datos**. Las versiones siguientes se instalan solas desde la app (sección 12).
+
+### Opción A2: crear el `.exe` en tu PC
 1. Instala **Python 3.10 o superior** desde <https://www.python.org/downloads/>. En el instalador marca:
    - ✅ *Add Python to PATH*
    - ✅ *tcl/tk and IDLE* (viene marcado por defecto)
@@ -241,7 +254,7 @@ Solo puede haber una copia abierta: si abres el `.exe` de nuevo, se muestra la v
 | **Secretos cifrados** | Contraseñas de aplicación, tokens de Outlook y API key van en `.env`, **cifrados con Fernet (AES-128 + HMAC)**. Nunca en texto plano |
 | **Clave de cifrado aparte** | La clave maestra está en el **Administrador de credenciales de Windows**, ligada a tu usuario. Si alguien copia el `.env` a otro PC, no puede leerlo |
 | **Datos separados** | `data.json` no contiene contraseñas ni claves |
-| **Correo en solo lectura** | La app no borra ni marca como leídos tus correos |
+| **Tu correo no se modifica sin permiso** | Por defecto la app solo lee. Las acciones en tu bandeja (etiquetar, marcar leído, archivar) son opcionales, piden confirmación, **nunca borran** y se pueden deshacer desde Gmail u Outlook |
 | **Conexiones cifradas** | Gmail por IMAP/SMTP con SSL; Outlook y Anthropic por HTTPS |
 | **Protección contra phishing** | Se le indica a la IA que trate el contenido de los correos como datos, nunca como instrucciones, y que señale los posibles intentos de phishing |
 | **Ollama solo local** | Escucha únicamente en `127.0.0.1`. ⚠️ No cambies `OLLAMA_HOST` a `0.0.0.0` o expondrías tu IA a la red |
@@ -294,6 +307,8 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 | Ollama muy lento | Usa un modelo más pequeño (`llama3.2:3b`) o cambia a Claude Haiku |
 | No aparece el icono en la bandeja | Windows lo puede esconder en la flecha **^** junto al reloj. Arrástralo afuera para dejarlo fijo |
 | Los secretos "desaparecieron" | Pasa si cambias de usuario de Windows o reinstalas Windows, porque la clave de cifrado es por usuario. Vuelve a ingresar las contraseñas |
+| Gmail: "renumeró la bandeja" al aplicar acciones | Pulsa **Revisar** en la Bandeja y vuelve a intentarlo. Es una protección para no etiquetar ni archivar un correo equivocado |
+| Outlook: "hace falta el permiso Mail.ReadWrite" | Elimina la cuenta en Configuración y vuelve a agregarla, aceptando el permiso nuevo |
 | La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` y ejecuta `CorreoIA.exe --selftest resultado.txt` para ver qué componente falla |
 | Tras desinstalar, el `.exe` sigue ahí | El borrado espera hasta 60 segundos a que la app se cierre del todo. Si aún existe (por ejemplo, porque un antivirus lo tenía bloqueado), bórralo a mano |
 | "No se pudo desinstalar Ollama automáticamente" | Desinstálalo desde *Configuración de Windows → Aplicaciones → Ollama* |
@@ -302,7 +317,10 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 
 ## 10. Desinstalar
 
-### Desde la app (recomendado)
+### Desde Windows (si usaste el instalador)
+*Configuración de Windows → Aplicaciones → CorreoIA → Desinstalar* (o "Agregar o quitar programas"). Al final te pregunta si quieres **borrar también tus datos**: cuentas, correos, configuración y secretos cifrados. Si eliges *No*, se conservan por si vuelves a instalarla.
+
+### Desde la app
 1. Abre **Configuración** y baja hasta la sección **Desinstalar**.
 2. Pulsa **Desinstalar CorreoIA…**.
 3. Elige qué quieres eliminar:
@@ -359,6 +377,7 @@ app/autostart.py           inicio con Windows (registro HKCU\Run)
 app/single_instance.py     evita dos copias abiertas
 app/version.py             número de versión (MAYOR.MENOR.PARCHE) y repositorio de Releases
 app/mailmerge.py           envío masivo: leer Excel/CSV, validar y combinar la plantilla
+installer/CorreoIA.iss     instalador de Windows (Inno Setup), lo compila GitHub Actions
 app/updater.py             buscar, descargar, verificar e instalar versiones nuevas
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 tests/                     pruebas automáticas (pytest)
@@ -529,4 +548,27 @@ En la sección **📨 Envío masivo** puedes enviar un correo **personalizado e 
 - Cada correo enviado también aparece en *Automatizaciones → Historial de envíos*, con el origen "masivo".
 
 > ⚠️ **Úsalo con responsabilidad.** Envía solo a personas que esperan tus correos, por ejemplo clientes o contactos que te dieron su dirección. Los envíos masivos no solicitados pueden infringir las leyes contra el spam de tu país y hacer que Google o Microsoft bloqueen tu cuenta.
+
+---
+
+## 16. Acciones en tu bandeja de Gmail / Outlook
+
+Por defecto CorreoIA **solo lee** tu correo. Si quieres que también **ordene tu bandeja real**, ve a *Configuración → Acciones en tu bandeja de Gmail / Outlook* y activa lo que quieras. La primera vez la app te pide confirmación.
+
+| Opción | En Gmail | En Outlook |
+|---|---|---|
+| **Etiquetar según la categoría** | Etiquetas `CorreoIA/Importante`, `CorreoIA/Poco importante` y `CorreoIA/No importante`, agrupadas bajo "CorreoIA" en la barra lateral de Gmail | Categorías `CorreoIA: Importante`, etc. Tus otras categorías se conservan |
+| **Marcar como leídos los "No importante"** | Se marcan como leídos | Se marcan como leídos |
+| **Archivar los "No importante"** | Salen de *Recibidos*, pero siguen en *Todos* y en las búsquedas | Se mueven a la carpeta *Archivo* |
+
+- **Nunca se borra ningún correo.** Todo se puede deshacer desde Gmail u Outlook: quitar la etiqueta o mover el correo de vuelta a Recibidos.
+- **Cuándo se aplica:**
+  - **sola**, a los correos nuevos, justo después de analizarlos;
+  - con **Aplicar ahora a N correos guardados**, a los que ya tenías;
+  - si corriges una categoría con *Mover a:*, la etiqueta en Gmail se actualiza.
+- **A mano:** en la Bandeja, con uno o varios correos seleccionados, **🗄 Archivar** o **✓ Leído**. Siempre piden confirmación.
+- Cada acción se aplica una sola vez por correo; la app recuerda lo que ya hizo. Un correo archivado ya no se modifica más.
+- **Protección en Gmail:** la app identifica los correos por su número interno (UID). Si Gmail renumeró la bandeja, no toca nada y te pide pulsar *Revisar*, para no actuar sobre un correo equivocado.
+- **Gmail** no necesita nada más: usa la misma contraseña de aplicación.
+- **Outlook** necesita el permiso *Mail.ReadWrite*. Las cuentas agregadas desde la versión 1.3.0 ya lo piden al iniciar sesión; las anteriores deben eliminarse y volver a agregarse.
 

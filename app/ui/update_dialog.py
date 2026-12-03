@@ -106,7 +106,9 @@ class UpdateDialog(ctk.CTkToplevel):
         def work():
             new_exe = updater.download_and_verify(self.info_label, progress)
             progress("Instalando…", None)
-            return updater.install(new_exe)
+            exe = updater.install(new_exe)
+            updater.update_installer_registry(self.info["version"])
+            return exe
 
         def done(exe):
             self._set("Listo. Reiniciando CorreoIA con la versión nueva…", 1.0)

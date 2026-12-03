@@ -50,6 +50,9 @@ _DEFAULT = {
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "llama3.2:3b",
         "learn_enabled": True,        # aprender de las correcciones manuales de categoría
+        "box_label": False,           # etiquetar en Gmail / categorizar en Outlook según la categoría
+        "box_archive_unimportant": False,  # archivar los "No importante"
+        "box_read_unimportant": False,     # marcar como leídos los "No importante"
         "digest_enabled": True,       # resumen diario
         "digest_time": "08:00",
         "digest_email": False,        # enviarme también el resumen por correo

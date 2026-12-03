@@ -83,6 +83,10 @@ class InboxView(ctk.CTkFrame):
         ctk.CTkButton(actions2, text="✦ Responder con IA", width=10, fg_color="#7048e8", hover_color="#5f3dc4",
                       command=self.reply_ai).pack(side="right")
         ctk.CTkButton(actions2, text="↩ Responder", width=10, command=self.reply).pack(side="right", padx=(6, 6))
+        ctk.CTkButton(actions2, text="🗄 Archivar", width=10, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=lambda: self.box_action({"archive": True})).pack(side="left")
+        ctk.CTkButton(actions2, text="✓ Leído", width=10, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=lambda: self.box_action({"read": True})).pack(side="left", padx=6)
         ctk.CTkButton(actions2, text="Re-analizar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.reanalyze).pack(side="right", padx=6)
 
@@ -149,6 +153,8 @@ class InboxView(ctk.CTkFrame):
         result = svc.learn(keys, cat)
         self.refresh()
         self.show_selected()
+        if svc.db.settings.get("box_label"):
+            self._sync_labels(keys)
         if not result["senders"]:
             return
         who = result["senders"][0] if len(result["senders"]) == 1 else f"{len(result['senders'])} remitentes"
@@ -160,6 +166,8 @@ class InboxView(ctk.CTkFrame):
                 f"¿Moverlos también a «{label}»?", parent=self):
             svc.apply_category(result["others"], cat)
             self.refresh()
+            if svc.db.settings.get("box_label"):
+                self._sync_labels(result["others"])
 
     def _confirm_cost(self, est: dict, always: bool = False) -> bool:
         """Muestra el costo estimado y pide confirmación. True = continuar."""
@@ -221,6 +229,34 @@ class InboxView(ctk.CTkFrame):
         run_bg(self, self.app.service.analyze_pending,
                lambda n: (self.app.set_status(f"{n} correo(s) analizados."), self.app.refresh_all()),
                lambda err: Toast(self.app, str(err), "error"))
+
+    def _sync_labels(self, keys: list[str]) -> None:
+        """Tras una corrección manual, actualizar la etiqueta en Gmail/Outlook (en segundo plano)."""
+        run_bg(self, lambda: self.app.service.apply_box_actions(keys),
+               lambda res: Toast(self.app, "No se pudo actualizar la etiqueta: " + res["errors"][0], "error", 8000)
+               if res["errors"] else None)
+
+    def box_action(self, action: dict) -> None:
+        from tkinter import messagebox
+
+        keys = self._selected_keys()
+        if not keys:
+            return
+        what = "archivar en tu bandeja real (sale de Recibidos; no se borra)" if action.get("archive") \
+            else "marcar como leído(s) en tu bandeja real"
+        if not messagebox.askyesno("Confirmar", f"¿{what.capitalize()} {len(keys)} correo(s)?", parent=self):
+            return
+
+        def done(res):
+            if res["errors"]:
+                Toast(self.app, f"{res['done']} listo(s). Error: {res['errors'][0]}", "error", 8000)
+            else:
+                Toast(self.app, f"{res['done']} correo(s) actualizados en tu bandeja.", "ok")
+            self.refresh()
+            self.show_selected()
+
+        run_bg(self, lambda: self.app.service.apply_box_actions(keys, manual=action), done,
+               lambda e: Toast(self.app, str(e), "error", 8000))
 
     def reply_ai(self) -> None:
         sel = self._selected_keys()

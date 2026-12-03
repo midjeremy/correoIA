@@ -12,7 +12,7 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from .base import ProviderError, decode_mime, iso_date, message_body, split_addresses
+from .base import LABEL_NAMES, ProviderError, decode_mime, gmail_label, iso_date, message_body, split_addresses
 
 IMAP_HOST, IMAP_PORT = "imap.gmail.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
@@ -85,6 +85,48 @@ class GmailProvider:
                 })
             new_last = max(uids) if uids else last_uid
             return out, new_last, current_validity
+
+    # ---------- acciones en la bandeja ----------
+    def apply_actions(self, items: list[dict], expected_validity: str | None) -> dict[str, str]:
+        """items: [{uid, label (categoría o None), archive, read}]. Devuelve {uid: error} ("" si salió bien).
+
+        Usa la extensión de Gmail X-GM-LABELS. Nunca borra correos: archivar solo quita la etiqueta
+        Recibidos (el correo sigue en "Todos").
+        """
+        results: dict[str, str] = {}
+        with self._imap() as conn:
+            typ, _ = conn.select("INBOX")  # lectura y escritura
+            if typ != "OK":
+                raise ProviderError("No se pudo abrir la bandeja de Gmail.")
+            _, resp = conn.response("UIDVALIDITY")
+            validity = (resp[0].decode() if isinstance(resp[0], bytes) else str(resp[0])) if resp and resp[0] else None
+            if expected_validity and validity and validity != expected_validity:
+                # Los UID guardados ya no apuntan a los mismos correos: no tocar nada
+                raise ProviderError("Gmail renumeró la bandeja. Pulsa «Revisar» y vuelve a intentarlo.")
+            all_labels = " ".join(f'"{gmail_label(c)}"' for c in LABEL_NAMES)
+            if any(it.get("label") for it in items):
+                for c in LABEL_NAMES:
+                    conn.create(f'"{gmail_label(c)}"')  # si ya existe, Gmail responde NO y no pasa nada
+            for it in items:
+                uid = str(it["uid"])
+                try:
+                    if it.get("label"):
+                        self._store(conn, uid, "-X-GM-LABELS", f"({all_labels})")
+                        self._store(conn, uid, "+X-GM-LABELS", f'("{gmail_label(it["label"])}")')
+                    if it.get("read"):
+                        self._store(conn, uid, "+FLAGS", "(\\Seen)")
+                    if it.get("archive"):
+                        self._store(conn, uid, "-X-GM-LABELS", "(\\Inbox)")
+                    results[uid] = ""
+                except (ProviderError, imaplib.IMAP4.error) as e:
+                    results[uid] = str(e)
+        return results
+
+    @staticmethod
+    def _store(conn, uid: str, item: str, value: str) -> None:
+        typ, data = conn.uid("STORE", uid, item, value)
+        if typ != "OK":
+            raise ProviderError(f"Gmail rechazó la acción ({item}): {data}")
 
     # ---------- enviar ----------
     def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False) -> None:
