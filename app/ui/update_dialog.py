@@ -7,7 +7,7 @@ import customtkinter as ctk
 
 from .. import updater
 from ..version import __version__
-from .common import run_bg, text_box_set
+from .common import run_bg, text_box_set, ui_call
 
 MUTED = ("gray35", "gray65")
 
@@ -101,7 +101,7 @@ class UpdateDialog(ctk.CTkToplevel):
         self.progress.pack(fill="x", padx=20, before=self.status)
 
         def progress(text, frac):
-            self.after(0, lambda: self._set(text, frac))
+            ui_call(self, self._set, text, frac)
 
         def work():
             new_exe = updater.download_and_verify(self.info_label, progress)

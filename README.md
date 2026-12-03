@@ -286,6 +286,7 @@ En el `.exe`: **`%APPDATA%\CorreoIA\`**. Puedes abrir la carpeta desde *Configur
 | Archivo | Contenido | ¿Cifrado? |
 |---|---|---|
 | `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, envíos programados, historial, uso de IA, reglas aprendidas, resúmenes diarios y ajustes | No (sin secretos) |
+| `cuerpos.jsonl` | El texto de los correos guardados, una línea por correo. Va aparte para que `data.json` sea liviano y se guarde rápido | No (mismo contenido que tu bandeja) |
 | `.env` | Contraseñas de aplicación de Gmail, tokens de Outlook, API key de Anthropic, Client ID de Azure | **Sí** |
 | `error.log` | Solo aparece si la app falla al iniciar | No |
 | `downloads\` | El instalador de Ollama mientras se instala; después se borra | — |
@@ -367,7 +368,7 @@ build.bat                  compila el .exe en Windows
 icon.ico                   icono del .exe
 app/paths.py               rutas de datos (%APPDATA% cuando es .exe)
 app/secure_env.py          .env cifrado + clave maestra en el Administrador de credenciales
-app/database.py            base de datos JSON (escritura atómica) + registro de uso de IA
+app/database.py            base de datos JSON con guardado en segundo plano (data.json + cuerpos.jsonl)
 app/pricing.py             precios por modelo y estimación de tokens
 app/ai.py                  motores de IA: Claude, Ollama y reglas
 app/ollama_manager.py      detectar, instalar (con verificación de firma), modelos y chat local

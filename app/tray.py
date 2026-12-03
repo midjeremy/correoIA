@@ -38,7 +38,9 @@ class TrayIcon:
             return
 
         def ui(callback):
-            return lambda _icon=None, _item=None: self.root.after(0, callback)
+            from .ui.common import ui_call
+
+            return lambda _icon=None, _item=None: ui_call(None, callback)  # desde el hilo de la bandeja
 
         menu = pystray.Menu(
             pystray.MenuItem("Abrir CorreoIA", ui(on_show), default=True),  # clic izquierdo en el icono

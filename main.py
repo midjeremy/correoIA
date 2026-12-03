@@ -54,7 +54,9 @@ def main() -> None:
         def show_existing():
             win = holder.get("window")
             if win is not None:
-                win.after(0, win.show_window)
+                from app.ui.common import ui_call
+
+                ui_call(None, win.show_window)  # desde el hilo del socket: a través de la cola
 
         server = single_instance.acquire(show_existing)
         if server is None:

@@ -5,6 +5,16 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.3.1] - 2026-12-03
+### Rendimiento
+- **La app ya no se congela** ("No responde") al cambiar categorías u otras acciones. La causa era que cada cambio reescribía el archivo de datos completo (25 MB con 3000 correos), varias veces seguidas, en el mismo hilo que dibuja la ventana. Ahora:
+  - los cambios se aplican al instante en memoria y se guardan en segundo plano, juntando en una sola escritura todos los cambios de medio segundo;
+  - el texto de los correos (95 % del tamaño) se guarda aparte en `cuerpos.jsonl`, donde los correos nuevos solo se agregan al final. `data.json` pasó de 25 MB a ~1 MB y cada guardado tarda unos 10 ms en lugar de 170 ms;
+  - mover correos a otra categoría se procesa en segundo plano;
+  - los hilos secundarios ya no tocan la ventana directamente: todo pasa por una cola que atiende la interfaz.
+- Medido con 3000 correos: la pausa máxima de la ventana al corregir categorías bajó de ~620 ms a ~40 ms, incluso con guardados en segundo plano.
+- Tus datos se convierten solos al nuevo formato la primera vez que abras esta versión. Al cerrar o actualizar la app se guarda todo lo pendiente.
+
 ## [1.3.0] - 2026-12-03
 ### Novedades
 - **Acciones en tu bandeja de Gmail / Outlook** (opcionales, desactivadas por defecto; *Configuración → Acciones en tu bandeja*):

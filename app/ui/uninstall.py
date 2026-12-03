@@ -6,7 +6,7 @@ import webbrowser
 import customtkinter as ctk
 
 from .. import uninstaller
-from .common import run_bg, text_box_set
+from .common import run_bg, text_box_set, ui_call
 
 CONFIRM_WORD = "DESINSTALAR"
 MUTED = ("gray35", "gray65")
@@ -137,7 +137,7 @@ class UninstallDialog(ctk.CTkToplevel):
         self.log_box.pack(fill="both", expand=True)
 
         def log(text):
-            self.after(0, lambda: (self.log_box.insert("end", text + "\n"), self.log_box.see("end")))
+            ui_call(self, lambda: (self.log_box.insert("end", text + "\n"), self.log_box.see("end")))
 
         run_bg(self, lambda: uninstaller.run(self.app.service, opts, log), self._done,
                lambda e: self._done({"removed": [], "warnings": [f"Error inesperado: {e}"]}))

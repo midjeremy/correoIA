@@ -12,7 +12,7 @@ from ..services import MailService
 from ..tray import TrayIcon, make_icon_image
 from ..version import __version__
 from .automations import AutomationsView
-from .common import Toast, run_bg, style_treeview
+from .common import Toast, run_bg, start_ui_pump, style_treeview
 from .bulk import BulkView
 from .compose import ComposeView
 from .dashboard import DashboardView
@@ -109,6 +109,7 @@ class MainWindow(ctk.CTk):
         if just_updated:
             self.after(2000, lambda: Toast(self, f"CorreoIA se actualizó a la versión {__version__}.", "ok", 8000))
         self.after(15000, self._auto_check_updates)
+        start_ui_pump(self)
         self.after(500, self._poll_events)
         if self.service.db.accounts():
             self.after(1500, self.sync_now)
@@ -234,6 +235,7 @@ class MainWindow(ctk.CTk):
 
     def quit_app(self) -> None:
         self.service.stop_background()
+        self.service.db.flush()  # guardar lo pendiente antes de cerrar
         self.tray.stop()
         if getattr(self, "instance_server", None):
             self.instance_server.close()

@@ -144,13 +144,25 @@ class InboxView(ctk.CTkFrame):
         return list(self.tree.selection())
 
     def set_category(self, cat: str) -> None:
-        from tkinter import messagebox
-
         keys = self._selected_keys()
         if not keys:
             return
         svc = self.app.service
-        result = svc.learn(keys, cat)
+        label = CATEGORY_LABELS[cat]
+        # Mostrar el cambio al instante en la lista; el trabajo (y el guardado) va en segundo plano
+        for k in keys:
+            if self.tree.exists(k):
+                self.tree.item(k, tags=(cat,), values=(label, *self.tree.item(k, "values")[1:]))
+        self.app.set_status(f"Moviendo {len(keys)} correo(s) a «{label}»…")
+        run_bg(self, lambda: svc.learn(keys, cat), lambda result: self._after_learn(keys, cat, result),
+               lambda e: Toast(self.app, f"No se pudo cambiar la categoría: {e}", "error"))
+
+    def _after_learn(self, keys: list[str], cat: str, result: dict) -> None:
+        from tkinter import messagebox
+
+        svc = self.app.service
+        label = CATEGORY_LABELS[cat]
+        self.app.set_status(f"{len(keys)} correo(s) movidos a «{label}».")
         self.refresh()
         self.show_selected()
         if svc.db.settings.get("box_label"):
@@ -158,16 +170,20 @@ class InboxView(ctk.CTkFrame):
         if not result["senders"]:
             return
         who = result["senders"][0] if len(result["senders"]) == 1 else f"{len(result['senders'])} remitentes"
-        label = CATEGORY_LABELS[cat]
         Toast(self.app, f"Aprendido: los correos de {who} se clasificarán como «{label}».", "ok", 6000)
         if result["others"] and messagebox.askyesno(
                 "Aplicar a otros correos",
                 f"Hay {len(result['others'])} correo(s) más de {who} con otra categoría.\n\n"
                 f"¿Moverlos también a «{label}»?", parent=self):
-            svc.apply_category(result["others"], cat)
-            self.refresh()
-            if svc.db.settings.get("box_label"):
-                self._sync_labels(result["others"])
+            others = result["others"]
+
+            def done(_r):
+                self.refresh()
+                if svc.db.settings.get("box_label"):
+                    self._sync_labels(others)
+
+            run_bg(self, lambda: svc.apply_category(others, cat), done,
+                   lambda e: Toast(self.app, str(e), "error"))
 
     def _confirm_cost(self, est: dict, always: bool = False) -> bool:
         """Muestra el costo estimado y pide confirmación. True = continuar."""

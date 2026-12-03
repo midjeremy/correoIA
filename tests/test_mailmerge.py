@@ -171,6 +171,7 @@ def test_interrupted_campaign_is_paused_on_next_start(service, data_dir, monkeyp
 
     _, c = _campaign(service)
     service.db.update_campaign(c["id"], status="running")
+    service.db.flush()  # la app guardó antes de cerrarse
     monkeypatch.setattr(services, "JsonDB", lambda: database.JsonDB(data_dir / "data.json"))
     again = services.MailService()
     c2 = again.db.get_campaign(c["id"])

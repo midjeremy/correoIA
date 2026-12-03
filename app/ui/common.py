@@ -1,7 +1,9 @@
 """Utilidades de interfaz compartidas."""
 from __future__ import annotations
 
+import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
@@ -15,21 +17,46 @@ CAT_COLORS = {
 }
 
 
-def run_bg(widget, func, on_done=None, on_error=None):
-    """Ejecuta func en un hilo y llama on_done/on_error en el hilo de la interfaz."""
-    root = widget._root()  # ventana principal: sigue viva aunque se cierre un diálogo
+# Cola de llamadas para la interfaz. Los hilos secundarios NUNCA tocan la ventana directamente
+# (Tkinter no es seguro entre hilos): dejan aquí lo que hay que hacer y la ventana lo ejecuta.
+_UI_CALLS: queue.Queue = queue.Queue()
 
-    def deliver(callback, value):
-        def call():
+
+def ui_call(widget, fn, *args) -> None:
+    """Pide ejecutar fn(*args) en el hilo de la interfaz. Se puede llamar desde cualquier hilo."""
+    _UI_CALLS.put((widget, fn, args))
+
+
+def start_ui_pump(root, interval_ms: int = 30) -> None:
+    """Atiende la cola de llamadas desde el hilo de la interfaz (se llama una vez, al crear la ventana)."""
+    def pump():
+        deadline = time.perf_counter() + 0.05  # no acaparar la ventana: máximo 50 ms por vuelta
+        while time.perf_counter() < deadline:
             try:
-                if widget.winfo_exists():
-                    callback(value)
+                widget, fn, args = _UI_CALLS.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                if widget is None or widget.winfo_exists():
+                    fn(*args)
             except tk.TclError:
                 pass  # la ventana se cerró mientras tanto
+            except Exception:  # noqa: BLE001 - un error en una llamada no debe detener la cola
+                import traceback
+
+                traceback.print_exc()
         try:
-            root.after(0, call)
-        except (RuntimeError, tk.TclError):
-            pass  # la app se está cerrando
+            root.after(interval_ms, pump)
+        except tk.TclError:
+            pass  # la app se cerró
+
+    root.after(interval_ms, pump)
+
+
+def run_bg(widget, func, on_done=None, on_error=None):
+    """Ejecuta func en un hilo y llama on_done/on_error en el hilo de la interfaz."""
+    def deliver(callback, value):
+        ui_call(widget, callback, value)
 
     def worker():
         try:

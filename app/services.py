@@ -671,6 +671,7 @@ class MailService:
         for lock in (self._sync_lock, self._analyze_lock):
             if lock.acquire(timeout=timeout):
                 lock.release()
+        self.db.flush()
 
     def _loop(self) -> None:
         self._last_auto_check = time.time()

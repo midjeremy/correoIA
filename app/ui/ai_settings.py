@@ -10,7 +10,7 @@ from .. import ollama_manager as om
 from .. import pricing
 from .. import secure_env as se
 from ..ai import Analyzer
-from .common import Toast, run_bg
+from .common import Toast, run_bg, ui_call
 
 PROVIDERS = {"Claude (API de pago)": "claude", "Ollama (local, gratis)": "ollama", "Solo reglas (sin IA)": "rules"}
 MUTED = ("gray35", "gray65")
@@ -246,7 +246,7 @@ class AISettings(ctk.CTkFrame):
 
         def progress(text, frac):
             label = f"{text}  {frac * 100:.0f} %" if frac is not None else text
-            self.after(0, lambda: self._show_progress(label, frac))
+            ui_call(self, self._show_progress, label, frac)
 
         def done(_r):
             self._busy = False
@@ -344,7 +344,7 @@ class OllamaInstallDialog(ctk.CTkToplevel):
         self.progress.pack(fill="x", padx=20, before=self.status)
 
         def step(text, frac=None):
-            self.after(0, lambda: self._set(text, frac))
+            ui_call(self, self._set, text, frac)
 
         def work():
             path = om.download_installer(step)

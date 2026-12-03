@@ -5,10 +5,13 @@ recibidos con su categoría y resumen, envíos programados e historial.
 """
 from __future__ import annotations
 
+import atexit
 import copy
 import json
 import os
 import threading
+import time
+import traceback
 import uuid
 from datetime import datetime, timedelta
 
@@ -25,7 +28,7 @@ CATEGORY_LABELS = {
 _DEFAULT = {
     "version": 1,
     "accounts": [],      # {id, type: gmail|outlook, email, name}
-    "emails": [],        # {key, account_id, uid, from, subject, date, body, category, summary, reason}
+    "emails": [],        # {key, account_id, uid, from, subject, date, category, summary, reason} (el texto va en cuerpos.jsonl)
     "scheduled": [],     # {id, account_id, to, cc, subject, body, send_at, repeat, active, separate, last_sent}
     "sent_log": [],      # {date, account_id, to, subject, ok, error, source}
     "sync_state": {},    # account_id -> {last_uid / last_date}
@@ -75,11 +78,33 @@ def now_iso() -> str:
 
 
 class JsonDB:
+    """Base de datos en memoria con guardado diferido.
+
+    Los cambios se aplican al instante en memoria; un hilo aparte escribe el archivo
+    a lo sumo una vez cada SAVE_DELAY segundos, juntando todos los cambios de ese lapso.
+    Así ninguna acción de la interfaz espera a reescribir el archivo completo.
+    """
+
+    SAVE_DELAY = 0.5
+
     def __init__(self, path=DB_FILE) -> None:
         self.path = path
-        self._lock = threading.RLock()
+        # El texto de los correos (95 % del tamaño) va aparte, en un archivo de una línea por correo
+        # al que solo se le agregan líneas: así data.json queda liviano y se guarda en milisegundos.
+        self.bodies_path = path.with_name("cuerpos.jsonl")
+        self.bodies: dict[str, str] = {}
+        self._pending_bodies: list[tuple[str, str]] = []
+        self._body_lines = 0
+        self._compact_bodies = False
+        self._lock = threading.RLock()     # protege self.data y self.bodies
+        self._io_lock = threading.Lock()   # una sola escritura de archivo a la vez
+        self._dirty = False
+        self._wake = threading.Event()
+        self._writer: threading.Thread | None = None
         self.closed = False  # True tras desinstalar: no se vuelve a escribir (ni a recrear la carpeta)
         self.data = self._load()
+        self._load_bodies()
+        atexit.register(self.flush)  # guardar lo pendiente si el programa termina
 
     # ---------- E/S ----------
     def _load(self) -> dict:
@@ -101,21 +126,121 @@ class JsonDB:
             data["settings"].setdefault(k, v)
         return data
 
-    def _write(self, data: dict) -> None:
+    def _load_bodies(self) -> None:
+        if self.bodies_path.exists():
+            with open(self.bodies_path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    self._body_lines += 1
+                    try:
+                        item = json.loads(line)
+                        self.bodies[item["k"]] = item["b"]
+                    except (json.JSONDecodeError, KeyError, TypeError):
+                        continue  # p. ej. una línea a medias si el PC se apagó escribiendo
+        migrated = False
+        for e in self.data["emails"]:  # formato anterior: el texto estaba dentro de data.json
+            if "body" in e:
+                body = e.pop("body") or ""
+                if e["key"] not in self.bodies:
+                    self.bodies[e["key"]] = body
+                    self._pending_bodies.append((e["key"], body))
+                migrated = True
+        live = {e["key"] for e in self.data["emails"]}
+        for k in [k for k in self.bodies if k not in live]:
+            del self.bodies[k]
+        if self._body_lines > 2 * len(self.bodies) + 200:
+            self._compact_bodies = True
+        if migrated or self._compact_bodies:
+            self.save()
+
+    def body(self, key: str) -> str:
+        with self._lock:
+            return self.bodies.get(key, "")
+
+    def _with_body(self, e: dict) -> dict:
+        return {**e, "body": self.bodies.get(e["key"], "")}
+
+    def _write_text(self, text: str) -> None:
         tmp = self.path.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.path)  # escritura atómica
+            f.write(text)
+        os.replace(tmp, self.path)  # escritura atómica: nunca queda un archivo a medias
+
+    @staticmethod
+    def _dumps(data: dict) -> str:
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # compacto: más rápido y liviano
+
+    def _write(self, data: dict) -> None:
+        self._write_text(self._dumps(data))
 
     def save(self) -> None:
+        """Marca que hay cambios; el archivo se escribe enseguida en segundo plano."""
         with self._lock:
             if self.closed:
                 return
-            self._write(self.data)
+            self._dirty = True
+            if self._writer is None or not self._writer.is_alive():
+                self._writer = threading.Thread(target=self._writer_loop, daemon=True, name="guardado-datos")
+                self._writer.start()
+        self._wake.set()
+
+    def _writer_loop(self) -> None:
+        while not self.closed:
+            self._wake.wait()
+            time.sleep(self.SAVE_DELAY)  # juntar los cambios de este lapso en una sola escritura
+            self._wake.clear()
+            self.flush()
+
+    def flush(self) -> None:
+        """Escribe ya los cambios pendientes (al cerrar, actualizar o en las pruebas)."""
+        with self._io_lock:
+            with self._lock:
+                if self.closed or not self._dirty:
+                    return
+                text = self._dumps(self.data)
+                appends, self._pending_bodies = self._pending_bodies, []
+                compact = self._compact_bodies
+                if compact:
+                    lines = [self._body_line(k, b) for k, b in self.bodies.items()]
+                    self._compact_bodies = False
+                self._dirty = False
+            try:
+                self._write_text(text)
+                if compact:
+                    tmp = self.bodies_path.with_suffix(".tmp")
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        f.writelines(lines)
+                    os.replace(tmp, self.bodies_path)
+                    self._body_lines = len(lines)
+                elif appends:
+                    with open(self.bodies_path, "a", encoding="utf-8") as f:
+                        f.writelines(self._body_line(k, b) for k, b in appends)
+                    self._body_lines += len(appends)
+            except OSError:
+                traceback.print_exc()
+                with self._lock:
+                    self._dirty = True  # se reintentará en el próximo guardado
+                    if compact:
+                        self._compact_bodies = True
+                    elif appends:
+                        self._pending_bodies[:0] = appends
+
+    @staticmethod
+    def _body_line(key: str, body: str) -> str:
+        return json.dumps({"k": key, "b": body}, ensure_ascii=False) + "\n"
+
+    def _forget_bodies(self, keys) -> None:
+        for k in keys:
+            self.bodies.pop(k, None)
+        if self._body_lines > 2 * len(self.bodies) + 200:
+            self._compact_bodies = True
 
     def close(self) -> None:
-        with self._lock:
-            self.closed = True
+        """Tras desinstalar: no volver a escribir nunca (espera a que termine una escritura en curso)."""
+        with self._io_lock:
+            with self._lock:
+                self.closed = True
+                self._dirty = False
+        self._wake.set()
 
     # ---------- cuentas ----------
     def accounts(self) -> list[dict]:
@@ -142,6 +267,8 @@ class JsonDB:
     def remove_account(self, account_id: str) -> None:
         with self._lock:
             self.data["accounts"] = [a for a in self.data["accounts"] if a["id"] != account_id]
+            self._forget_bodies(e["key"] for e in self.data["emails"] if e["account_id"] == account_id)
+            self._compact_bodies = True  # no dejar el texto de esa cuenta en el disco
             self.data["emails"] = [e for e in self.data["emails"] if e["account_id"] != account_id]
             self.data["scheduled"] = [s for s in self.data["scheduled"] if s["account_id"] != account_id]
             self.data["sync_state"].pop(account_id, None)
@@ -158,13 +285,18 @@ class JsonDB:
                 key = f'{raw["account_id"]}:{raw["uid"]}'
                 if key in existing:
                     continue
-                current.append({**raw, "key": key, "category": None, "summary": "", "reason": "", "fetched_at": now_iso()})
+                meta = {k: v for k, v in raw.items() if k != "body"}
+                current.append({**meta, "key": key, "category": None, "summary": "", "reason": "", "fetched_at": now_iso()})
+                body = raw.get("body") or ""
+                self.bodies[key] = body
+                self._pending_bodies.append((key, body))
                 existing.add(key)
                 added += 1
             if added:
                 # Se construye una lista nueva y se reemplaza de una vez: ordenar "en el sitio"
                 # haría que la interfaz (otro hilo) viera la lista vacía durante el ordenamiento.
                 current.sort(key=lambda x: x.get("date", ""), reverse=True)
+                self._forget_bodies(e["key"] for e in current[MAX_EMAILS_STORED:])
                 self.data["emails"] = current[:MAX_EMAILS_STORED]
                 self.save()
             return added
@@ -176,11 +308,11 @@ class JsonDB:
                 out = [e for e in out if e["account_id"] == account_id]
             if category != "all":
                 out = [e for e in out if e.get("category") == category]
-            return [dict(e) for e in out]  # copias: la interfaz no ve cambios a medias
+            return [self._with_body(e) for e in out]  # copias: la interfaz no ve cambios a medias
 
     def pending_analysis(self) -> list[dict]:
         with self._lock:
-            return [dict(e) for e in self.data["emails"] if e.get("category") is None]
+            return [self._with_body(e) for e in self.data["emails"] if e.get("category") is None]
 
     def update_email(self, key: str, **fields) -> None:
         with self._lock:
