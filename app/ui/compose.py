@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import customtkinter as ctk
 
 from ..services import REPEAT_OPTIONS, first_future_run
+from ..providers.base import ATTACH_LIMITS_MB, ProviderError, check_attachments
 from .common import Toast, account_label, run_bg, text_box_get, text_box_set
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -46,12 +47,19 @@ class ComposeView(ctk.CTkFrame):
         self.body = ctk.CTkTextbox(self, wrap="word")
         self.body.grid(row=6, column=1, sticky="nsew", pady=6)
 
-        self.separate = ctk.CTkCheckBox(self, text="Enviar un correo por destinatario (no ven a los demás)")
-        self.separate.grid(row=7, column=1, sticky="w", pady=(4, 10))
+        opts = ctk.CTkFrame(self, fg_color="transparent")
+        opts.grid(row=7, column=1, sticky="ew", pady=(4, 10))
+        self.separate = ctk.CTkCheckBox(opts, text="Enviar un correo por destinatario (no ven a los demás)")
+        self.separate.pack(side="left")
+        ctk.CTkButton(opts, text="📎  Adjuntar archivos…", width=170, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.add_attachments).pack(side="right")
+        self.attachments: list[str] = []
+        self.attach_box = ctk.CTkFrame(self, fg_color="transparent")
+        self.attach_box.grid(row=8, column=1, sticky="ew")
 
         # Programación
         sched = ctk.CTkFrame(self, corner_radius=12)
-        sched.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+        sched.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         ctk.CTkLabel(sched, text="Programar envío", font=ctk.CTkFont(weight="bold")).grid(
             row=0, column=0, columnspan=6, sticky="w", padx=12, pady=(10, 4))
         tomorrow = datetime.now() + timedelta(days=1)
@@ -69,7 +77,7 @@ class ComposeView(ctk.CTkFrame):
             row=1, column=5, padx=(0, 12), pady=(0, 12))
 
         btns = ctk.CTkFrame(self, fg_color="transparent")
-        btns.grid(row=9, column=0, columnspan=2, sticky="e")
+        btns.grid(row=10, column=0, columnspan=2, sticky="e")
         ctk.CTkButton(btns, text="Limpiar", fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), width=100, command=self.clear).pack(side="left", padx=6)
         ctk.CTkButton(btns, text="🕒  Programar", width=140, fg_color="#7048e8", hover_color="#5f3dc4",
@@ -106,9 +114,16 @@ class ComposeView(ctk.CTkFrame):
         if not self.subject.get().strip():
             Toast(self.app, "Escribe un asunto.", "error")
             return None
+        acc = self.app.service.db.get_account(acc_id)
+        try:
+            check_attachments(self.attachments, acc["type"])
+        except ProviderError as e:
+            Toast(self.app, str(e), "error", 8000)
+            return None
         return {
             "account_id": acc_id, "to": to, "cc": self.cc.get().strip(), "subject": self.subject.get().strip(),
             "body": text_box_get(self.body), "separate": bool(self.separate.get()),
+            "attachments": list(self.attachments),
         }
 
     def send_now(self) -> None:
@@ -149,6 +164,11 @@ class ComposeView(ctk.CTkFrame):
                 return
             # Repetitivo con fecha pasada: empieza en la próxima ocurrencia (antes se enviaba al instante)
             when = first_future_run(when, repeat, anchor_day=when.day)
+        try:
+            data["attachments"] = self.app.service.store_job_attachments(data["attachments"])
+        except OSError as e:
+            Toast(self.app, f"No se pudieron copiar los adjuntos: {e}", "error")
+            return
         self.app.service.db.add_scheduled(send_at=when.isoformat(), repeat=repeat, anchor_day=when.day, **data)
         Toast(self.app, f"Programado para {when:%d/%m/%Y %H:%M} ({self.repeat_var.get()}).", "ok")
         self.clear()
@@ -159,6 +179,46 @@ class ComposeView(ctk.CTkFrame):
             e.delete(0, "end")
         text_box_set(self.body, "")
         self.separate.deselect()
+        self.attachments = []
+        self.render_attachments()
+
+    # ------------------------------------------------------------ adjuntos
+    def add_attachments(self) -> None:
+        from tkinter import filedialog
+
+        paths = filedialog.askopenfilenames(parent=self, title="Adjuntar archivos")
+        for p in paths:
+            if p not in self.attachments:
+                self.attachments.append(p)
+        self.render_attachments()
+
+    def remove_attachment(self, path: str) -> None:
+        self.attachments = [p for p in self.attachments if p != path]
+        self.render_attachments()
+
+    def render_attachments(self) -> None:
+        from pathlib import Path
+
+        for w in self.attach_box.winfo_children():
+            w.destroy()
+        if not self.attachments:
+            return
+        total = 0
+        for p in self.attachments:
+            size = Path(p).stat().st_size if Path(p).exists() else 0
+            total += size
+            chip = ctk.CTkFrame(self.attach_box, fg_color=("gray86", "gray20"), corner_radius=6)
+            chip.pack(side="left", padx=(0, 6), pady=(0, 6))
+            ctk.CTkLabel(chip, text=f"📎 {Path(p).name} ({size / 1024:.0f} KB)").pack(side="left", padx=(8, 2))
+            ctk.CTkButton(chip, text="✖", width=24, height=22, fg_color="transparent", text_color=("gray10", "gray90"),
+                          hover_color=("gray75", "gray30"), command=lambda x=p: self.remove_attachment(x)).pack(side="left")
+        acc = next((a for a in self.app.service.db.accounts() if account_label(a) == self.acc_var.get()), None)
+        limit = ATTACH_LIMITS_MB.get(acc["type"], 3) if acc else 25
+        over = total > limit * 1024 * 1024
+        size_txt = f"{total / 1024 / 1024:.1f} MB" if total >= 1024 * 1024 else f"{total / 1024:.0f} KB"
+        ctk.CTkLabel(self.attach_box, text=f"Total {size_txt} de {limit} MB"
+                     + ("  ⚠ supera el límite" if over else ""),
+                     text_color="#e5484d" if over else ("gray35", "gray65")).pack(side="left", padx=6)
 
     def prefill(self, account_id: str, to: str, subject: str, body: str) -> None:
         self.refresh()

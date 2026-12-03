@@ -119,6 +119,12 @@ class DigestView(ctk.CTkScrollableFrame):
             if d.get(key):
                 ctk.CTkLabel(self.content, text=f"⚠ {label}: {d[key]}", text_color="#e5484d", anchor="w",
                              wraplength=820, justify="left").pack(fill="x", padx=16, pady=(4, 0))
+        if d.get("tasks_due"):
+            ctk.CTkLabel(self.content, text=f"✅ Tareas que vencen ({len(d['tasks_due'])})", font=ctk.CTkFont(weight="bold"),
+                         anchor="w", text_color="#f5a524").pack(fill="x", padx=16, pady=(10, 2))
+            for t in d["tasks_due"]:
+                ctk.CTkLabel(self.content, text=f"• {t['description']} — vence {t['due']}", anchor="w",
+                             wraplength=820, justify="left").pack(fill="x", padx=24)
         title = ctk.CTkLabel(self.content, text=f"● {CATEGORY_LABELS['importante']} ({len(d['important'])})",
                              text_color=CAT_COLORS["importante"], font=ctk.CTkFont(weight="bold"), anchor="w")
         title.pack(fill="x", padx=16, pady=(10, 4))

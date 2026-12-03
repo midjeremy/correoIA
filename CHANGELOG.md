@@ -5,6 +5,18 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.4.0] - 2026-12-04
+### Novedades
+- **PIN para abrir CorreoIA** (*Configuración → Seguridad*): de 4 a 8 dígitos. Se pide al abrir la app y, si quieres, tras N minutos sin uso o al ocultarla en la bandeja. Tras 3 intentos fallidos impone esperas crecientes. Mientras está bloqueada, los avisos no muestran asuntos ni contenido. Solo se guarda una huella del PIN (scrypt), nunca el PIN.
+- **Respaldo y restauración** (*Configuración → Datos*): un archivo `.correoia` con tus cuentas, correos, resúmenes, reglas, tareas, programados y ajustes; opcionalmente también tus contraseñas y API key, cifradas con una contraseña de respaldo. Sirve para pasar CorreoIA a otro PC. Antes de restaurar se guarda automáticamente una copia del estado actual.
+- **Adjuntar archivos en Redactar** (📎), también en envíos programados (la app guarda su propia copia). Límite: 25 MB en Gmail y 3 MB en Outlook.
+- **Tareas y fechas límite** (nueva sección *Tareas*): la IA detecta en cada correo lo que tienes que hacer (pagar, reuniones, responder, entregar) y su fecha límite. Te avisa el día antes, el mismo día y si está vencida, y aparecen en tu resumen diario. También puedes crear tareas a mano, marcarlas como hechas o cambiarles la fecha.
+- **Preguntar a tus correos** (nueva sección *Preguntar*): preguntas en lenguaje normal ("¿cuánto pagué este mes?"). La app busca los correos relevantes (entiende "hoy", "esta semana", "en noviembre"…), solo esos van a la IA, y la respuesta cita de qué correo sale cada dato; clic para abrirlo.
+
+### Notas
+- La detección de tareas va en la misma petición que el resumen: el costo por correo sube muy poco (~30 tokens de salida).
+- 22 pruebas nuevas (120 en total).
+
 ## [1.3.2] - 2026-12-03
 ### Correcciones
 - **Actualizar desde la app podía fallar con "Acceso denegado"** al reemplazar el programa. Pasaba cuando quedaba un `CorreoIA.old.exe` de una actualización anterior que Windows no dejaba borrar (una versión vieja que no terminó de cerrarse, o el antivirus revisándolo). Ahora:

@@ -30,7 +30,7 @@ SUPPORTS_FALLBACK = {"claude-opus-5-5", "claude-sonnet-5-5"}
 CHARS_PER_TOKEN = 3.0          # español: ~3 caracteres por token (conservador)
 SYSTEM_PROMPT_TOKENS = 450     # instrucciones fijas, una vez por lote
 OVERHEAD_TOKENS_PER_EMAIL = 40  # etiquetas, remitente, fecha…
-OUTPUT_TOKENS_PER_EMAIL = 160  # resumen + categoría + razonamiento interno breve
+OUTPUT_TOKENS_PER_EMAIL = 190  # resumen + categoría + tareas + razonamiento interno breve
 
 
 def price(model: str) -> tuple[float, float]:

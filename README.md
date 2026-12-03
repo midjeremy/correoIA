@@ -6,6 +6,10 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Automatiza envíos**: programa fecha y hora, con repetición diaria, en días laborables, semanal o mensual, y variables como `{fecha}`.
 - **Revisa la bandeja sola** cada N minutos.
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
+- **Tareas y fechas límite** detectadas por la IA en tus correos, con recordatorios.
+- **Pregunta a tus correos** en lenguaje normal ("¿cuánto pagué este mes?"), con la respuesta citando los correos.
+- **Adjunta archivos** al redactar y en los envíos programados.
+- **PIN para abrir la app** y **respaldo** de tus datos para pasarlos a otro PC.
 - **Ordena tu bandeja real** (opcional): etiquetas en Gmail según la categoría y archivar o marcar como leídos los "No importante".
 - **Instalador de Windows** con acceso directo y entrada en "Agregar o quitar programas".
 - **Envío masivo desde Excel o CSV**: un correo personalizado por fila (`{nombre}`, `{monto}`…), con vista previa, progreso y resultados.
@@ -36,6 +40,11 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 14. [Desarrollo y pruebas automáticas](#14-desarrollo-y-pruebas-automáticas)
 15. [Envío masivo desde Excel o CSV](#15-envío-masivo-desde-excel-o-csv)
 16. [Acciones en tu bandeja de Gmail / Outlook](#16-acciones-en-tu-bandeja-de-gmail--outlook)
+17. [Tareas y fechas límite](#17-tareas-y-fechas-límite)
+18. [Preguntar a tus correos](#18-preguntar-a-tus-correos)
+19. [Adjuntar archivos](#19-adjuntar-archivos)
+20. [PIN para abrir CorreoIA](#20-pin-para-abrir-correoia)
+21. [Respaldo y restauración](#21-respaldo-y-restauración)
 
 ---
 
@@ -268,7 +277,7 @@ Solo puede haber una copia abierta: si abres el `.exe` de nuevo, se muestra la v
 | Destino | Qué se envía | Cuándo |
 |---|---|---|
 | Google / Microsoft | Tus credenciales de correo y los correos que envías | Siempre que uses esas cuentas |
-| Anthropic | Remitente, asunto, fecha y hasta 6000 caracteres del cuerpo de cada correo; tus correcciones de categoría (remitente, asunto y categoría) como ejemplos; el correo al que respondes y lo que quieres decir; los resúmenes de los importantes para redactar el resumen diario | Solo con el motor **Claude** |
+| Anthropic | Al preguntar a tus correos: tu pregunta y los correos que la app eligió como relevantes (hasta 15, con 1500 caracteres de texto cada uno); remitente, asunto, fecha y hasta 6000 caracteres del cuerpo de cada correo; tus correcciones de categoría (remitente, asunto y categoría) como ejemplos; el correo al que respondes y lo que quieres decir; los resúmenes de los importantes para redactar el resumen diario | Solo con el motor **Claude** |
 | ollama.com | Nada sobre ti; solo la descarga del instalador y los modelos | Solo si decides instalar Ollama |
 | Nadie | — | Con **Ollama** o **Solo reglas**, el contenido de tus correos no sale del PC |
 
@@ -285,7 +294,8 @@ En el `.exe`: **`%APPDATA%\CorreoIA\`**. Puedes abrir la carpeta desde *Configur
 
 | Archivo | Contenido | ¿Cifrado? |
 |---|---|---|
-| `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, envíos programados, historial, uso de IA, reglas aprendidas, resúmenes diarios y ajustes | No (sin secretos) |
+| `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, tareas, envíos programados, historial, uso de IA, reglas aprendidas, resúmenes diarios y ajustes | No (sin secretos) |
+| `adjuntos\` | Copias de los archivos adjuntos de los envíos programados; se borran al enviarse | No |
 | `cuerpos.jsonl` | El texto de los correos guardados, una línea por correo. Va aparte para que `data.json` sea liviano y se guarde rápido | No (mismo contenido que tu bandeja) |
 | `.env` | Contraseñas de aplicación de Gmail, tokens de Outlook, API key de Anthropic, Client ID de Azure | **Sí** |
 | `error.log` | Solo aparece si la app falla al iniciar | No |
@@ -381,6 +391,9 @@ app/version.py             número de versión (MAYOR.MENOR.PARCHE) y repositori
 app/mailmerge.py           envío masivo: leer Excel/CSV, validar y combinar la plantilla
 installer/CorreoIA.iss     instalador de Windows (Inno Setup), lo compila GitHub Actions
 app/updater.py             buscar, descargar, verificar e instalar versiones nuevas
+app/security.py            PIN (huella scrypt, esperas tras intentos fallidos)
+app/backup.py              respaldo .correoia (secretos cifrados con contraseña) y restauración
+app/ask.py                 preguntar a tus correos: elegir los correos relevantes
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 tests/                     pruebas automáticas (pytest)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
@@ -388,7 +401,8 @@ app/providers/gmail.py     IMAP + SMTP
 app/providers/outlook.py   Microsoft Graph + MSAL
 app/ui/                    interfaz (CustomTkinter + matplotlib)
   dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py
-  uninstall.py  update_dialog.py  reply_dialog.py  digest.py  bulk.py
+  uninstall.py  update_dialog.py  reply_dialog.py  digest.py  bulk.py  tasks.py  ask_view.py
+  lock.py  backup_dialogs.py
 CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
@@ -573,4 +587,96 @@ Por defecto CorreoIA **solo lee** tu correo. Si quieres que también **ordene tu
 - **Protección en Gmail:** la app identifica los correos por su número interno (UID). Si Gmail renumeró la bandeja, no toca nada y te pide pulsar *Revisar*, para no actuar sobre un correo equivocado.
 - **Gmail** no necesita nada más: usa la misma contraseña de aplicación.
 - **Outlook** necesita el permiso *Mail.ReadWrite*. Las cuentas agregadas desde la versión 1.3.0 ya lo piden al iniciar sesión; las anteriores deben eliminarse y volver a agregarse.
+
+---
+
+## 17. Tareas y fechas límite
+
+En la sección **✅ Tareas** está la lista de lo que tienes que hacer.
+
+- **Detectadas por la IA:** al analizar cada correo, la IA también identifica tareas concretas (💳 pagar, 📅 asistir a una reunión, ↩ responder, 📦 entregar) y su **fecha límite**. Interpreta "mañana", "el viernes" o "antes del 15" usando la fecha del correo. Los boletines, la publicidad y los comprobantes de pagos ya hechos no generan tareas. Con Claude Haiku la detección va en la misma petición que el resumen, así que el costo apenas cambia.
+- **A mano:** escribe la tarea, opcionalmente una fecha (dd/mm/aaaa) y un tipo, y pulsa **+ Agregar**.
+- **Colores:** rojo para las vencidas y naranja para las de hoy. Se ordenan por fecha, y las que no tienen fecha van al final.
+- **Acciones:** **✓ Marcar como hecha**, **↺ Reabrir**, **📨 Abrir el correo** (también con doble clic), **Cambiar fecha…** y **Eliminar**.
+- **Recordatorios:** un aviso (y aviso de Windows si la app está en la bandeja) **una vez al día** con las tareas vencidas, las de hoy y las de mañana. También aparecen en el **resumen diario**.
+- Al re-analizar un correo sus tareas no se duplican. Las que marcaste como hechas o a las que les cambiaste la fecha se conservan.
+- Solo funciona con IA (Claude u Ollama). Con *Solo reglas* puedes crear tareas a mano.
+
+---
+
+## 18. Preguntar a tus correos
+
+En la sección **💬 Preguntar** puedes hacer preguntas en lenguaje normal, por ejemplo:
+- *¿Cuánto le pagué a Entel en diciembre?*
+- *¿Qué correos importantes llegaron esta semana?*
+- *¿Qué me pidió mi banco?*
+- *¿Tengo alguna reunión pendiente?*
+
+Cómo funciona:
+1. La app **busca en tus correos guardados** los más relevantes para la pregunta. Compara las palabras en el asunto, el remitente, el resumen y el texto, sin importar tildes ni mayúsculas, y entiende *hoy*, *ayer*, *esta semana*, *este mes*, *el mes pasado* o el nombre de un mes.
+2. Solo esos correos (**hasta 15**, con 1500 caracteres de texto cada uno) se envían a la IA junto con tu pregunta.
+3. La IA responde usando **solo esos correos** y **cita cada dato** con un número, por ejemplo [2]. Abajo aparece la lista de correos consultados; los citados se marcan con ★ y un clic abre cada uno.
+
+La app solo conoce los correos que guardó (los últimos que trajo de tu bandeja), no todo tu historial de Gmail. Cada pregunta cuesta fracciones de centavo con Claude Haiku, y el costo aparece bajo la respuesta y en *Uso de IA*. También funciona con Ollama.
+
+---
+
+## 19. Adjuntar archivos
+
+En **Redactar**, pulsa **📎 Adjuntar archivos…** y elige uno o varios archivos. Cada uno aparece con su tamaño y una ✖ para quitarlo, junto al total.
+
+| Cuenta | Límite total de adjuntos |
+|---|---|
+| Gmail | 25 MB |
+| Outlook | 3 MB (límite del envío directo de Microsoft Graph) |
+
+- Si superas el límite, la app te avisa antes de enviar.
+- **Envíos programados:** al programar, la app guarda **su propia copia** de los adjuntos (carpeta `adjuntos` en tus datos). Así se envían aunque muevas o borres los originales. La copia se borra después del envío; en los repetitivos, al eliminar el envío programado.
+- El envío masivo todavía no admite adjuntos.
+
+---
+
+## 20. PIN para abrir CorreoIA
+
+En *Configuración → Seguridad: PIN para abrir CorreoIA*:
+- **Activar PIN:** de 4 a 8 dígitos. No se aceptan PIN obvios como `1111` o `1234`.
+- Se pide **al abrir CorreoIA**, y si quieres:
+  - **tras N minutos sin uso** (5, 10, 30 o 60);
+  - **al ocultar la app en la bandeja**, activado por defecto.
+- **Bloquear ahora**, **Cambiar PIN** y **Quitar PIN**: estos dos últimos piden el PIN actual.
+- **Intentos fallidos:** tras 3 seguidos hay que esperar 30 segundos, luego 1, 2 y 4 minutos (máximo 5).
+- **Mientras está bloqueada**, los avisos de Windows no muestran asuntos ni contenido: solo *"Tienes novedades en CorreoIA"*.
+- **Olvidé mi PIN:** puedes quitarlo, pero por seguridad **se borran también tus secretos guardados** (contraseñas de aplicación, sesiones de Outlook y API key). Tus correos, tareas y configuración se conservan; solo hay que volver a agregar las cuentas.
+
+> El PIN protege el **acceso a la app**: que otra persona no la abra en tu PC. No cifra los archivos de datos del disco. Tus contraseñas y la API key ya se guardan cifradas aparte (sección 7).
+
+Solo se guarda una **huella** del PIN (scrypt con sal aleatoria) dentro del `.env` cifrado, nunca el PIN.
+
+---
+
+## 21. Respaldo y restauración
+
+En *Configuración → Datos*:
+
+### 💾 Crear respaldo
+1. Pulsa **Crear respaldo…**.
+2. Opcional: marca **"Incluir contraseñas de aplicación, sesiones de Outlook y API key"** y elige una **contraseña de respaldo** (mínimo 8 caracteres). Esos secretos se cifran con ella (scrypt + Fernet). **Guárdala bien:** sin ella no se pueden recuperar.
+3. Elige dónde guardar el archivo `CorreoIA-respaldo-AAAA-MM-DD.correoia`.
+
+El respaldo incluye cuentas, correos guardados (con su texto), resúmenes, categorías, tareas, reglas aprendidas, envíos programados, historial, resúmenes diarios y ajustes. No incluye los archivos adjuntos de los envíos programados.
+
+> ¿Por qué otra contraseña? Tus secretos normales se cifran con una clave atada a tu usuario de Windows, que en otro PC no sirve. En el respaldo se vuelven a cifrar con la contraseña que elijas.
+
+### Restaurar respaldo
+1. Pulsa **Restaurar respaldo…** y elige el archivo `.correoia`. La app muestra de cuándo es, con qué versión se hizo y qué contiene.
+2. Si incluye secretos, escribe la contraseña del respaldo. Si la dejas vacía, se restaura todo menos los secretos.
+3. Confirma. **Antes de reemplazar nada**, la app guarda una copia del estado actual (`antes-de-restaurar-….correoia` en la carpeta de datos), por si quieres volver atrás.
+4. CorreoIA se reinicia con los datos restaurados.
+
+**Para pasar CorreoIA a otro PC:**
+1. Crea un respaldo con secretos.
+2. Instala CorreoIA en el PC nuevo con `CorreoIA-Setup.exe`.
+3. *Configuración → Datos → Restaurar respaldo…*
+
+> 🔒 Guarda los respaldos en un lugar seguro: contienen tus correos guardados. Los secretos van cifrados solo si los incluiste, y siempre con tu contraseña de respaldo.
 

@@ -20,6 +20,37 @@ GMAIL_LABEL_PREFIX = "CorreoIA/"
 OUTLOOK_CATEGORY_PREFIX = "CorreoIA: "
 
 
+# ---------------------------------------------------------------- adjuntos
+ATTACH_LIMITS_MB = {"gmail": 25, "outlook": 3}  # Outlook: límite del envío directo por Microsoft Graph
+
+
+def check_attachments(paths: list, provider_type: str) -> int:
+    """Valida que existan y que no superen el límite del proveedor. Devuelve el tamaño total en bytes."""
+    from pathlib import Path
+
+    total = 0
+    for p in paths or []:
+        p = Path(p)
+        if not p.is_file():
+            raise ProviderError(f"No se encuentra el archivo adjunto: {p}")
+        total += p.stat().st_size
+    limit = ATTACH_LIMITS_MB.get(provider_type, 3)
+    if total > limit * 1024 * 1024:
+        raise ProviderError(f"Los adjuntos suman {total / 1024 / 1024:.1f} MB y el límite de "
+                            f"{'Gmail' if provider_type == 'gmail' else 'Outlook'} en CorreoIA es {limit} MB.")
+    return total
+
+
+def guess_mime(path) -> tuple[str, str]:
+    import mimetypes
+
+    ctype, encoding = mimetypes.guess_type(str(path))
+    if not ctype or encoding:
+        ctype = "application/octet-stream"
+    main, sub = ctype.split("/", 1)
+    return main, sub
+
+
 def gmail_label(category: str) -> str:
     return GMAIL_LABEL_PREFIX + LABEL_NAMES[category]
 

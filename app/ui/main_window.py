@@ -8,6 +8,7 @@ import customtkinter as ctk
 from datetime import datetime, timedelta
 
 from .. import autostart, updater
+from .. import security
 from ..services import MailService
 from ..tray import TrayIcon, make_icon_image
 from ..version import __version__
@@ -16,7 +17,9 @@ from .common import Toast, run_bg, start_ui_pump, style_treeview
 from .bulk import BulkView
 from .compose import ComposeView
 from .dashboard import DashboardView
+from .ask_view import AskView
 from .digest import DigestView
+from .tasks import TasksView
 from .inbox import InboxView
 from .settings import SettingsView
 from .usage import UsageView
@@ -24,6 +27,8 @@ from .usage import UsageView
 NAV = [
     ("dashboard", "📊  Panel"),
     ("inbox", "📥  Bandeja"),
+    ("tasks", "✅  Tareas"),
+    ("ask", "💬  Preguntar"),
     ("digest", "☀  Resumen diario"),
     ("compose", "✉  Redactar"),
     ("bulk", "📨  Envío masivo"),
@@ -80,6 +85,8 @@ class MainWindow(ctk.CTk):
         self.views = {
             "dashboard": DashboardView(self.content, self),
             "inbox": InboxView(self.content, self),
+            "tasks": TasksView(self.content, self),
+            "ask": AskView(self.content, self),
             "digest": DigestView(self.content, self),
             "compose": ComposeView(self.content, self),
             "bulk": BulkView(self.content, self),
@@ -97,6 +104,19 @@ class MainWindow(ctk.CTk):
         self.show("dashboard" if self.service.db.accounts() else "settings")
 
         self.tray = TrayIcon(self, on_show=self.show_window, on_sync=self.sync_now, on_quit=self.quit_app)
+
+        # PIN: bloqueo al abrir, por inactividad y al ocultar en la bandeja
+        from .lock import LockScreen
+
+        self.pin = security.PinLock(self.service.env)
+        self.locked = False
+        self._last_activity = datetime.now()
+        self.lock_screen = LockScreen(self, on_unlock=self._on_unlock)
+        for seq in ("<Any-KeyPress>", "<Any-ButtonPress>", "<Motion>", "<MouseWheel>"):
+            self.bind_all(seq, self._touch, add="+")
+        if self.pin.enabled:
+            self.lock()
+        self.after(30_000, self._check_idle)
         autostart.refresh_if_enabled()
         if start_minimized:
             if self.tray.available:
@@ -152,7 +172,31 @@ class MainWindow(ctk.CTk):
         self.tray.set_badge(False)
         self.refresh_all()
 
+    # ------------------------------------------------------------ bloqueo con PIN
+    def lock(self) -> None:
+        if not self.pin.enabled:
+            return
+        self.locked = True
+        self.lock_screen.show()
+
+    def _on_unlock(self) -> None:
+        self.locked = False
+        self._last_activity = datetime.now()
+        self.refresh_all()
+
+    def _touch(self, _event=None) -> None:
+        self._last_activity = datetime.now()
+
+    def _check_idle(self) -> None:
+        self.after(30_000, self._check_idle)
+        minutes = int(self.service.db.settings.get("lock_minutes") or 0)
+        if (minutes > 0 and not self.locked and self.pin.enabled
+                and datetime.now() - self._last_activity > timedelta(minutes=minutes)):
+            self.lock()
+
     def hide_to_tray(self) -> None:
+        if self.pin.enabled and self.service.db.settings.get("lock_on_hide", True):
+            self.lock()
         self.withdraw()
         st = self.service.db.settings
         if not st.get("tray_hint_shown"):
@@ -233,6 +277,24 @@ class MainWindow(ctk.CTk):
         updater.relaunch(exe)
         self.quit_app()
 
+    def restart_app(self) -> None:
+        """Reiniciar CorreoIA (p. ej. tras restaurar un respaldo)."""
+        import subprocess
+        import sys as _sys
+
+        if getattr(self, "instance_server", None):
+            self.instance_server.close()
+            self.instance_server = None
+        if getattr(_sys, "frozen", False):
+            detached = 0x00000008 | 0x00000200
+            subprocess.Popen([_sys.executable], env=updater.independent_env(), close_fds=True,
+                             creationflags=detached if _sys.platform.startswith("win") else 0)
+        else:
+            from tkinter import messagebox
+
+            messagebox.showinfo("Reiniciar", "Vuelve a abrir CorreoIA para ver los datos restaurados.", parent=self)
+        self.quit_app()
+
     def finish_deferred_update(self) -> None:
         """Cerrar del todo para que el proceso aparte coloque la versión nueva y la abra."""
         self.service.shutdown(20)
@@ -252,6 +314,9 @@ class MainWindow(ctk.CTk):
     def _notify(self, message: str, title: str = "CorreoIA") -> None:
         """Aviso de Windows solo si la ventana no está visible (si está visible ya hay un Toast)."""
         if self.is_hidden() and self.service.db.settings.get("notifications", True):
+            if getattr(self, "locked", False):
+                # Bloqueada con PIN: no mostrar asuntos ni contenido en el aviso
+                message, title = "Tienes novedades en CorreoIA. Ábrela e ingresa tu PIN para verlas.", "CorreoIA"
             self.tray.notify(message, title)
 
     # ------------------------------------------------------------ acciones
@@ -310,6 +375,17 @@ class MainWindow(ctk.CTk):
                 if self.is_hidden():
                     self.tray.set_badge(True, f"CorreoIA — {len(important)} importante(s) sin ver")
             self.refresh_all()
+        elif kind == "tasks_due":
+            tasks = data["tasks"]
+            today = data["today"]
+            overdue = sum(1 for t in tasks if t["due"] < today)
+            first = tasks[0]["description"]
+            msg = (f"Tienes {len(tasks)} tarea(s) que vencen pronto" + (f" ({overdue} vencida(s))" if overdue else "")
+                   + f": {first}" + ("…" if len(tasks) > 1 else ""))
+            Toast(self, msg, "info", 9000)
+            self._notify(msg, "Tareas de CorreoIA")
+            if self.current == "tasks":
+                self.refresh_all()
         elif kind == "campaign":
             if data.get("done") and data.get("note") and "Pausado" in data["note"]:
                 Toast(self, data["note"], "error", 10000)
@@ -326,7 +402,8 @@ class MainWindow(ctk.CTk):
                    if n else "Tu resumen del día está listo: no llegaron correos importantes.")
             Toast(self, msg, "info", 8000)
             if self.service.db.settings.get("notifications", True):
-                self.tray.notify(msg + " Abre CorreoIA → Resumen diario.", "CorreoIA")
+                self.tray.notify("Tu resumen del día está listo." if self.locked else msg + " Abre CorreoIA → Resumen diario.",
+                                 "CorreoIA")
             self.refresh_all()
         elif kind == "budget":
             Toast(self, data["message"], "error" if data["level"] >= 100 else "info", 10000)

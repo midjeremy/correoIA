@@ -87,5 +87,5 @@ class AutomationsView(ctk.CTkFrame):
 
     def delete(self) -> None:
         for jid in self.jobs.selection():
-            self.app.service.db.remove_scheduled(jid)
+            self.app.service.remove_scheduled(jid)
         self.refresh()

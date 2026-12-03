@@ -119,6 +119,9 @@ class Toast(ctk.CTkFrame):
     def __init__(self, master, text: str, kind: str = "info", ms: int = 4000):
         colors = {"info": "#3b5bdb", "ok": "#2f9e44", "error": "#c92a2a"}
         super().__init__(master, fg_color=colors.get(kind, "#3b5bdb"), corner_radius=8)
+        if getattr(master, "locked", False):  # bloqueada con PIN: no mostrar contenido
+            self.after(0, self.destroy)
+            return
         ctk.CTkLabel(self, text=text, text_color="white", wraplength=420, justify="left").pack(padx=14, pady=10)
         self.place(relx=0.99, rely=0.98, anchor="se")
         self.after(ms, self.destroy)

@@ -11,7 +11,11 @@ from __future__ import annotations
 import msal
 import requests
 
-from .base import MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, html_to_text, outlook_category, split_addresses
+import base64
+from pathlib import Path
+
+from .base import (MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, check_attachments, guess_mime, html_to_text,
+                   outlook_category, split_addresses)
 
 AUTHORITY = "https://login.microsoftonline.com/common"  # cuentas personales y de trabajo
 SCOPES = ["Mail.Read", "Mail.Send", "User.Read"]
@@ -138,7 +142,10 @@ class OutlookProvider:
         return results
 
     # ---------- enviar ----------
-    def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False) -> None:
+    def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False,
+             attachments: list | None = None) -> None:
+        check_attachments(attachments or [], "outlook")
+
         def rcpts(value):
             return [{"emailAddress": {"address": a}} for a in split_addresses(value)]
 
@@ -151,6 +158,13 @@ class OutlookProvider:
             },
             "saveToSentItems": True,
         }
+        if attachments:
+            payload["message"]["attachments"] = [{
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": Path(p).name,
+                "contentType": "/".join(guess_mime(p)),
+                "contentBytes": base64.b64encode(Path(p).read_bytes()).decode(),
+            } for p in attachments]
         self._request("POST", "/me/sendMail", json=payload)
 
 

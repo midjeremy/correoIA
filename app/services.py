@@ -12,6 +12,7 @@ import threading
 import time
 import traceback
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from . import secure_env as se
 from . import pricing
@@ -151,6 +152,42 @@ class MailService:
         if an.provider == "claude":
             self.check_budget_warnings()
         return text
+
+    # ------------------------------------------------------------ adjuntos de envíos programados
+    def store_job_attachments(self, paths: list) -> list[str]:
+        """Copia los adjuntos a la carpeta de la app para que sigan disponibles a la hora del envío."""
+        import shutil
+        import uuid as _uuid
+
+        from .paths import data_dir
+
+        if not paths:
+            return []
+        folder = data_dir() / "adjuntos" / _uuid.uuid4().hex[:10]
+        folder.mkdir(parents=True, exist_ok=True)
+        out = []
+        for p in paths:
+            dst = folder / Path(p).name
+            shutil.copy2(p, dst)
+            out.append(str(dst))
+        return out
+
+    def _delete_job_files(self, job: dict) -> None:
+        import shutil
+
+        from .paths import data_dir
+
+        root = (data_dir() / "adjuntos").resolve()
+        folders = {Path(p).resolve().parent for p in job.get("attachments") or []}
+        for folder in folders:
+            if folder.parent == root:  # solo carpetas creadas por la app
+                shutil.rmtree(folder, ignore_errors=True)
+
+    def remove_scheduled(self, job_id: str) -> None:
+        job = next((j for j in self.db.scheduled() if j["id"] == job_id), None)
+        if job:
+            self._delete_job_files(job)
+        self.db.remove_scheduled(job_id)
 
     # ------------------------------------------------------------ acciones en la bandeja (Gmail/Outlook)
     def box_actions_enabled(self) -> bool:
@@ -362,6 +399,51 @@ class MailService:
                 w.writerow([*(r["vars"].get(k, "") for k in var_cols), labels.get(r["status"], r["status"]),
                             r.get("sent_at", ""), r.get("error", "")])
 
+    # ------------------------------------------------------------ preguntar a tus correos
+    def ask(self, question: str) -> dict:
+        from . import ask as ask_mod
+
+        question = (question or "").strip()
+        if len(question) < 3:
+            raise AIError("Escribe una pregunta.")
+        an = self.analyzer()
+        if not an.uses_ai:
+            raise AIError("Para preguntar a tus correos hace falta IA: elige Claude u Ollama en Configuración.")
+        if self._paid_ai_blocked(an):
+            raise AIError("Alcanzaste el presupuesto mensual de IA. Súbelo en 'Uso de IA' para seguir.")
+        sources = ask_mod.select_emails(question, self.db.emails())
+        if not sources:
+            return {"answer": "Todavía no hay correos guardados para responder.", "sources": [], "label": an.label}
+        before = self.db.ai_usage_summary(1)["today"]["cost"]
+        answer = an.answer_question(question, sources)
+        if an.provider == "claude":
+            self.check_budget_warnings()
+        cost = self.db.ai_usage_summary(1)["today"]["cost"] - before
+        return {"answer": answer, "label": an.label, "cost": max(cost, 0.0),
+                "sources": [{"key": e["key"], "from": e.get("from", ""), "subject": e.get("subject", ""),
+                             "date": e.get("date", "")} for e in sources]}
+
+    # ------------------------------------------------------------ tareas
+    def tasks_due(self, today=None, days: int = 1) -> list[dict]:
+        """Tareas pendientes vencidas o que vencen hoy o en los próximos `days` días."""
+        from datetime import date
+
+        today = today or date.today()
+        limit = (today + timedelta(days=days)).isoformat()
+        return [t for t in self.db.tasks("pending") if t["due"] and t["due"] <= limit]
+
+    def check_task_reminders(self, today=None) -> list[dict]:
+        """Avisa una vez al día de las tareas vencidas o que vencen hoy o mañana."""
+        from datetime import date
+
+        today = today or date.today()
+        due = [t for t in self.tasks_due(today) if t.get("notified") != today.isoformat()]
+        for t in due:
+            self.db.update_task(t["id"], notified=today.isoformat())
+        if due:
+            self.emit("tasks_due", {"tasks": due, "today": today.isoformat()})
+        return due
+
     # ------------------------------------------------------------ resumen diario
     def build_digest(self, hours: int = 24) -> dict:
         """Arma el resumen con los correos de las últimas `hours` horas (sin IA)."""
@@ -373,9 +455,11 @@ class MailService:
         important = [{"key": e["key"], "from": e.get("from", ""), "subject": e.get("subject", ""),
                       "summary": e.get("summary", ""), "date": e.get("date", "")}
                      for e in recent if e.get("category") == "importante"]
+        tasks_due = [{"id": t["id"], "description": t["description"], "due": t["due"], "kind": t["kind"],
+                      "email_key": t.get("email_key", "")} for t in self.tasks_due(days=2)]
         return {"created": now_iso(), "date": datetime.now().date().isoformat(), "hours": hours,
                 "total": len(recent), "counts": {str(k): v for k, v in counts.items()},
-                "important": important, "intro": "", "intro_by": ""}
+                "important": important, "tasks_due": tasks_due, "intro": "", "intro_by": ""}
 
     def generate_digest(self, send_email: bool | None = None) -> dict:
         digest = self.build_digest()
@@ -406,6 +490,10 @@ class MailService:
         lines.append(f"Últimas {digest['hours']} horas: {digest['total']} correos — "
                      f"{c.get('importante', 0)} importantes, {c.get('poco_importante', 0)} poco importantes, "
                      f"{c.get('no_importante', 0)} no importantes.")
+        if digest.get("tasks_due"):
+            lines += ["", "TAREAS QUE VENCEN:"]
+            for t in digest["tasks_due"]:
+                lines.append(f"• {t['description']} — vence {t['due']}")
         if digest["important"]:
             lines += ["", "IMPORTANTES:"]
             for e in digest["important"]:
@@ -597,7 +685,10 @@ class MailService:
             for i in range(0, len(pending), chunk):
                 part = pending[i:i + chunk]
                 results.update(analyzer.analyze(part))
-                self.db.update_emails_bulk({k: v for k, v in results.items() if k in {e["key"] for e in part}})
+                part_keys = {e["key"] for e in part}
+                # Guardado parcial (sin las tareas: esas van a la lista de tareas al final)
+                self.db.update_emails_bulk({k: {f: x for f, x in v.items() if f != "tasks"}
+                                            for k, v in results.items() if k in part_keys})
                 self.emit("status", f"Analizando correos ({analyzer.label})… {min(i + chunk, len(pending))}/{len(pending)}")
                 if analyzer.provider == "claude":
                     self.check_budget_warnings()
@@ -608,7 +699,13 @@ class MailService:
         rest = [e for e in pending if e["key"] not in results]
         if rest:
             results.update(Analyzer("rules").analyze(rest))
+        # Las tareas detectadas van a la lista de tareas (no se guardan dentro del correo)
+        found_tasks = {k: r.pop("tasks", None) for k, r in results.items()}
         self.db.update_emails_bulk(results)
+        by_key = {e["key"]: e for e in pending}
+        for k, tasks in found_tasks.items():
+            if tasks is not None and k in by_key:
+                self.db.set_email_tasks(by_key[k], tasks)
         try:
             self._auto_box_actions(list(results))
         except Exception as ex:  # noqa: BLE001 - nunca debe impedir el análisis
@@ -621,7 +718,7 @@ class MailService:
 
     # ------------------------------------------------------------ enviar
     def send(self, account_id: str, to: str, subject: str, body: str, cc: str = "",
-             separate: bool = False, source: str = "manual") -> tuple[int, list[str]]:
+             separate: bool = False, source: str = "manual", attachments: list | None = None) -> tuple[int, list[str]]:
         """Envía un correo. Con separate=True envía uno por destinatario (sin exponer a los demás)."""
         account = self.db.get_account(account_id)
         if not account:
@@ -636,7 +733,10 @@ class MailService:
         for group in targets:
             to_str = ", ".join(group)
             try:
-                prov.send(to_str, subject, body, cc=cc)
+                if attachments:
+                    prov.send(to_str, subject, body, cc=cc, attachments=list(attachments))
+                else:
+                    prov.send(to_str, subject, body, cc=cc)
                 ok += 1
                 self.db.log_sent(account_id, to_str, subject, True, source=source)
             except Exception as e:  # noqa: BLE001 - cualquier fallo se registra y se sigue con el resto
@@ -685,6 +785,7 @@ class MailService:
                 if self.digest_due():
                     self.sync_all()  # traer lo último antes de resumir
                     self.generate_digest()
+                self.check_task_reminders()
             except Exception:  # noqa: BLE001 - el hilo nunca debe morir
                 traceback.print_exc()
             self._stop.wait(20)
@@ -704,7 +805,7 @@ class MailService:
             try:
                 ok, errors = self.send(job["account_id"], job["to"], job["subject"], job["body"],
                                        cc=job.get("cc", ""), separate=job.get("separate", False),
-                                       source="programado")
+                                       source="programado", attachments=job.get("attachments") or None)
             except Exception as e:  # noqa: BLE001 - sin esto el trabajo se reintentaría cada 20 s sin fin
                 errors = [str(e)]
                 self.db.log_sent(job["account_id"], job["to"], job["subject"], False, str(e), source="programado")
@@ -715,5 +816,6 @@ class MailService:
                 fields["send_at"] = nxt.replace(microsecond=0).isoformat()
             else:
                 fields["active"] = False
+                self._delete_job_files(job)  # envío único ya hecho: sus adjuntos copiados ya no hacen falta
             self.db.update_scheduled(job["id"], **fields)
             self.emit("job_done", {"subject": job["subject"], "ok": ok, "errors": errors})

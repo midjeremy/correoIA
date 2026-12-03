@@ -12,7 +12,10 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
-from .base import LABEL_NAMES, ProviderError, decode_mime, gmail_label, iso_date, message_body, split_addresses
+from pathlib import Path
+
+from .base import (LABEL_NAMES, ProviderError, check_attachments, decode_mime, gmail_label, guess_mime, iso_date,
+                   message_body, split_addresses)
 
 IMAP_HOST, IMAP_PORT = "imap.gmail.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
@@ -129,7 +132,9 @@ class GmailProvider:
             raise ProviderError(f"Gmail rechazó la acción ({item}): {data}")
 
     # ---------- enviar ----------
-    def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False) -> None:
+    def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False,
+             attachments: list | None = None) -> None:
+        check_attachments(attachments or [], "gmail")
         msg = EmailMessage()
         msg["From"] = formataddr((self.display_name, self.address)) if self.display_name else self.address
         msg["To"] = ", ".join(split_addresses(to))
@@ -142,6 +147,9 @@ class GmailProvider:
             msg.add_alternative(body, subtype="html")
         else:
             msg.set_content(body)
+        for path in attachments or []:
+            main, sub = guess_mime(path)
+            msg.add_attachment(Path(path).read_bytes(), maintype=main, subtype=sub, filename=Path(path).name)
         ctx = ssl.create_default_context()
         try:
             with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=30) as s:

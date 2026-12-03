@@ -36,6 +36,7 @@ _DEFAULT = {
     "learned": {"rules": {}, "examples": []},  # preferencias aprendidas de tus correcciones
     "digests": [],       # resúmenes diarios generados
     "campaigns": [],     # envíos masivos (con el estado de cada fila)
+    "tasks": [],         # tareas y fechas límite (detectadas por la IA o creadas a mano)
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -52,6 +53,8 @@ _DEFAULT = {
         "budget_warned": "",         # "AAAA-MM:80" / "AAAA-MM:100" para avisar una sola vez
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "llama3.2:3b",
+        "lock_minutes": 0,            # bloquear con el PIN tras N minutos sin uso (0 = nunca)
+        "lock_on_hide": True,         # bloquear con el PIN al ocultar la app en la bandeja
         "learn_enabled": True,        # aprender de las correcciones manuales de categoría
         "box_label": False,           # etiquetar en Gmail / categorizar en Outlook según la categoría
         "box_archive_unimportant": False,  # archivar los "No importante"
@@ -447,6 +450,74 @@ class JsonDB:
     def digests(self) -> list[dict]:
         with self._lock:
             return copy.deepcopy(self.data.get("digests", []))
+
+    # ---------- tareas ----------
+    MAX_TASKS = 1000
+
+    def set_email_tasks(self, email: dict, tasks: list[dict]) -> int:
+        """Reemplaza las tareas pendientes detectadas para ese correo (al re-analizar no se duplican).
+        Las marcadas como hechas o editadas a mano se conservan. Devuelve cuántas quedaron."""
+        with self._lock:
+            current = self.data.setdefault("tasks", [])
+
+            def replaceable(t):
+                return (t.get("email_key") == email["key"] and t.get("source") == "ia"
+                        and t.get("status") == "pending" and not t.get("edited"))
+
+            previous = {t["description"].lower(): t for t in current if replaceable(t)}
+            keep = [t for t in current if not replaceable(t)]
+            existing = {(t.get("email_key"), t["description"].lower()) for t in keep}
+            added = 0
+            for t in tasks:
+                if (email["key"], t["description"].lower()) in existing:
+                    continue
+                same = previous.get(t["description"].lower())
+                if same:  # la misma tarea: se conserva (id y aviso), solo se actualizan fecha y tipo
+                    same.update(due=t.get("due", ""), kind=t.get("kind", "otro"))
+                    keep.append(same)
+                    existing.add((email["key"], t["description"].lower()))
+                    continue
+                keep.append({"id": uuid.uuid4().hex[:10], "description": t["description"], "due": t.get("due", ""),
+                             "kind": t.get("kind", "otro"), "status": "pending", "source": "ia",
+                             "email_key": email["key"], "email_subject": email.get("subject", ""),
+                             "created": now_iso(), "done_at": "", "notified": ""})
+                added += 1
+            if len(keep) > self.MAX_TASKS:  # descartar primero las hechas más antiguas
+                done = sorted((t for t in keep if t["status"] == "done"), key=lambda t: t.get("done_at", ""))
+                drop = {t["id"] for t in done[:len(keep) - self.MAX_TASKS]}
+                keep = [t for t in keep if t["id"] not in drop]
+            self.data["tasks"] = keep
+            self.save()
+            return added
+
+    def add_task(self, description: str, due: str = "", kind: str = "otro") -> dict:
+        with self._lock:
+            task = {"id": uuid.uuid4().hex[:10], "description": description.strip(), "due": due, "kind": kind,
+                    "status": "pending", "source": "manual", "email_key": "", "email_subject": "",
+                    "created": now_iso(), "done_at": "", "notified": ""}
+            self.data.setdefault("tasks", []).append(task)
+            self.save()
+            return dict(task)
+
+    def tasks(self, status: str | None = None) -> list[dict]:
+        with self._lock:
+            out = [dict(t) for t in self.data.get("tasks", []) if status is None or t["status"] == status]
+        # Pendientes con fecha primero (más próximas antes), luego sin fecha
+        return sorted(out, key=lambda t: (t["status"] != "pending", t["due"] == "", t["due"], t["created"]))
+
+    def update_task(self, task_id: str, **fields) -> None:
+        with self._lock:
+            for t in self.data.get("tasks", []):
+                if t["id"] == task_id:
+                    if "status" in fields:
+                        fields.setdefault("done_at", now_iso() if fields["status"] == "done" else "")
+                    t.update(fields)
+            self.save()
+
+    def remove_task(self, task_id: str) -> None:
+        with self._lock:
+            self.data["tasks"] = [t for t in self.data.get("tasks", []) if t["id"] != task_id]
+            self.save()
 
     # ---------- envíos masivos ----------
     MAX_CAMPAIGNS = 50

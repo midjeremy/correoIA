@@ -9,6 +9,7 @@ from .. import autostart
 from .. import secure_env as se
 from ..paths import data_dir
 from .ai_settings import AISettings
+from .backup_dialogs import CreateBackupDialog, choose_and_restore
 from .common import Toast, account_label, run_bg
 from .uninstall import UninstallDialog
 from ..updater import RELEASES_PAGE
@@ -125,8 +126,31 @@ class SettingsView(ctk.CTkScrollableFrame):
         ctk.CTkSegmentedButton(row, values=["dark", "light", "system"], variable=self.theme_var,
                                command=self.set_theme).pack(side="left", padx=6)
 
+        # ---------------- seguridad (PIN)
+        box = self._section(7, "Seguridad: PIN para abrir CorreoIA")
+        ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
+            "El PIN impide que otra persona abra CorreoIA en tu PC. Tus contraseñas y API key ya se guardan cifradas; "
+            "el PIN protege el acceso a la app (no cifra tus correos guardados en el disco)."
+        )).pack(fill="x", padx=12)
+        self.pin_status = ctk.CTkLabel(box, text="", anchor="w", font=ctk.CTkFont(weight="bold"))
+        self.pin_status.pack(fill="x", padx=12, pady=(6, 2))
+        self.pin_buttons = ctk.CTkFrame(box, fg_color="transparent")
+        self.pin_buttons.pack(fill="x", padx=12, pady=4)
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=4)
+        ctk.CTkLabel(row, text="Bloquear tras").pack(side="left")
+        self.lock_var = ctk.StringVar(value=str(st.get("lock_minutes", 0)))
+        ctk.CTkOptionMenu(row, variable=self.lock_var, values=["0", "5", "10", "30", "60"], width=80,
+                          command=lambda v: app.service.db.set_setting("lock_minutes", int(v))).pack(side="left", padx=6)
+        ctk.CTkLabel(row, text="minutos sin uso (0 = nunca)").pack(side="left")
+        self.lock_hide_sw = ctk.CTkSwitch(box, text="Bloquear al ocultar CorreoIA en la bandeja",
+                                          command=lambda: app.service.db.set_setting("lock_on_hide", bool(self.lock_hide_sw.get())))
+        self.lock_hide_sw.pack(anchor="w", padx=12, pady=(4, 12))
+        if st.get("lock_on_hide", True):
+            self.lock_hide_sw.select()
+
         # ---------------- Windows / bandeja
-        box = self._section(7, "Windows y bandeja del sistema")
+        box = self._section(8, "Windows y bandeja del sistema")
         self.autostart_sw = ctk.CTkSwitch(box, text="Iniciar CorreoIA con Windows (oculta en la bandeja)",
                                           command=self.toggle_autostart)
         self.autostart_sw.pack(anchor="w", padx=12, pady=6)
@@ -146,19 +170,29 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.tray_info.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- datos
-        box = self._section(8, "Datos")
+        box = self._section(9, "Datos")
         sec = "Administrador de credenciales de Windows" if app.service.env.uses_keyring else \
             "archivo .master.key (keyring no disponible)"
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text=(
             f"Carpeta de datos: {data_dir()}\n"
-            f"• data.json → base de datos (cuentas, correos, resúmenes, programados)\n"
+            f"• data.json → cuentas, resúmenes, categorías, tareas, reglas, programados y ajustes\n"
+            f"• cuerpos.jsonl → el texto de los correos guardados\n"
             f"• .env → secretos cifrados (contraseñas de aplicación, tokens, API key)\n"
             f"• Clave de cifrado guardada en: {sec}"
         )).pack(fill="x", padx=12)
-        ctk.CTkButton(box, text="Abrir carpeta", width=120, command=self.open_folder).pack(anchor="w", padx=12, pady=(6, 12))
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(6, 12))
+        ctk.CTkButton(row, text="Abrir carpeta", width=120, command=self.open_folder).pack(side="left")
+        ctk.CTkButton(row, text="💾 Crear respaldo…", width=150,
+                      command=lambda: CreateBackupDialog(self.app)
+                      ).pack(side="left", padx=8)
+        ctk.CTkButton(row, text="Restaurar respaldo…", width=150, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"),
+                      command=lambda: choose_and_restore(self.app)
+                      ).pack(side="left")
 
         # ---------------- versión y actualizaciones
-        box = self._section(9, "Acerca de y actualizaciones")
+        box = self._section(10, "Acerca de y actualizaciones")
         ctk.CTkLabel(box, text=f"CorreoIA versión {__version__}", anchor="w",
                      font=ctk.CTkFont(weight="bold")).pack(fill="x", padx=12)
         self.update_sw = ctk.CTkSwitch(box, text="Avisarme cuando haya una versión nueva (se revisa al abrir y una vez al día)",
@@ -178,7 +212,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.update_status.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- desinstalar
-        box = self._section(10, "Desinstalar")
+        box = self._section(11, "Desinstalar")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "Elimina CorreoIA de este PC: datos, secretos cifrados, inicio con Windows y el programa. "
             "Si instalaste Ollama desde la app, también puedes quitarlo junto con sus modelos."
@@ -217,6 +251,32 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.ai_box.refresh()
         self._render_rules()
         self._update_box_status()
+        self._render_pin()
+
+    def _render_pin(self) -> None:
+        from .lock import PinDialog
+
+        for w in self.pin_buttons.winfo_children():
+            w.destroy()
+        enabled = self.app.pin.enabled
+        self.pin_status.configure(text="🔒 PIN activado" if enabled else "PIN desactivado",
+                                  text_color="#2f9e44" if enabled else ("gray35", "gray65"))
+
+        def btn(text, mode):
+            ctk.CTkButton(self.pin_buttons, text=text, width=10,
+                          command=lambda: PinDialog(self.app, mode, on_done=self._pin_changed)).pack(side="left", padx=(0, 8))
+
+        if enabled:
+            btn("Cambiar PIN", "change")
+            btn("Quitar PIN", "remove")
+            ctk.CTkButton(self.pin_buttons, text="Bloquear ahora", width=10, fg_color="transparent", border_width=1,
+                          text_color=("gray10", "gray90"), command=self.app.lock).pack(side="left")
+        else:
+            btn("Activar PIN", "set")
+
+    def _pin_changed(self) -> None:
+        self._render_pin()
+        Toast(self.app, "PIN activado." if self.app.pin.enabled else "PIN quitado.", "ok")
 
     def toggle_box(self, key: str) -> None:
         from tkinter import messagebox
