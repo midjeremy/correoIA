@@ -5,6 +5,17 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.3.2] - 2026-12-03
+### Correcciones
+- **Actualizar desde la app podía fallar con "Acceso denegado"** al reemplazar el programa. Pasaba cuando quedaba un `CorreoIA.old.exe` de una actualización anterior que Windows no dejaba borrar (una versión vieja que no terminó de cerrarse, o el antivirus revisándolo). Ahora:
+  - si esa copia está bloqueada, se usa otro nombre libre;
+  - se reintenta varias veces si el archivo está tomado un instante;
+  - si Windows aun así no deja reemplazar el programa abierto, CorreoIA se cierra, un proceso aparte coloca la versión nueva en cuanto se libera el archivo y la vuelve a abrir sola;
+  - al arrancar se borran todas las copias viejas sobrantes.
+- Al cerrar la ventana, el proceso de CorreoIA termina por completo (después de guardar todo), para no dejar el programa tomado.
+
+> Si la actualización a la 1.3.1 te falló con "Acceso denegado", instala esta versión con `CorreoIA-Setup.exe`: cierra todas las copias de CorreoIA y conserva tus datos. Desde la 1.3.2 las actualizaciones vuelven a hacerse solas desde la app.
+
 ## [1.3.1] - 2026-12-03
 ### Rendimiento
 - **La app ya no se congela** ("No responde") al cambiar categorías u otras acciones. La causa era que cada cambio reescribía el archivo de datos completo (25 MB con 3000 correos), varias veces seguidas, en el mismo hilo que dibuja la ventana. Ahora:

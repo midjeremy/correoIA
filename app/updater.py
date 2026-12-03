@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import requests
@@ -169,25 +170,70 @@ def download_and_verify(info: dict, progress=None) -> Path:
     return new_exe
 
 
-def install(new_exe: Path) -> Path:
-    """Reemplaza el .exe en uso. Windows permite renombrar un .exe en ejecución, pero no sobrescribirlo."""
+def _replace_with_retries(src: Path, dst: Path, tries: int = 6, wait: float = 0.5) -> None:
+    """os.replace con reintentos: el antivirus o el indexador pueden tener el archivo tomado un instante."""
+    for attempt in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(wait)
+
+
+def install(new_exe: Path) -> tuple[Path, bool]:
+    """Reemplaza el .exe en uso. Devuelve (ruta del programa, diferido).
+
+    Windows permite renombrar un .exe en ejecución, pero no sobrescribirlo: se renombra el actual a
+    CorreoIA.old*.exe y se coloca el nuevo en su lugar. Si Windows no lo permite (archivo bloqueado),
+    la instalación se termina al cerrar la app (diferido=True) y CorreoIA se vuelve a abrir sola.
+    """
     current = Path(sys.executable).resolve()
     old = current.with_name("CorreoIA.old.exe")
     try:
         old.unlink(missing_ok=True)
     except OSError:
         pass
+    if old.exists():  # una copia anterior sigue bloqueada (p. ej. una versión vieja que no terminó de cerrarse)
+        old = current.with_name(f"CorreoIA.old-{int(time.time())}.exe")
     try:
-        os.replace(current, old)
-    except OSError as e:
-        raise UpdateError(f"No se pudo reemplazar el programa ({current}). Si está en una carpeta protegida "
-                          f"como Archivos de programa, muévelo a otra carpeta. Detalle: {e}") from e
+        _replace_with_retries(current, old)
+    except OSError:
+        _schedule_replace_after_exit(new_exe, current)
+        return current, True
     try:
-        os.replace(new_exe, current)
+        _replace_with_retries(new_exe, current)
     except OSError as e:
-        os.replace(old, current)  # deshacer: el programa sigue como estaba
+        try:
+            os.replace(old, current)  # deshacer: el programa sigue como estaba
+        except OSError:
+            pass
         raise UpdateError(f"No se pudo instalar la versión nueva: {e}") from e
-    return current
+    return current, False
+
+
+def _schedule_replace_after_exit(new_exe: Path, current: Path) -> None:
+    """Plan B: un proceso aparte espera a que CorreoIA se cierre, coloca el .exe nuevo y lo abre."""
+    import base64
+
+    def lit(p: Path) -> str:
+        return str(p).replace("'", "''")
+
+    pids = ",".join(str(p) for p in {os.getpid(), os.getppid()})
+    script = (
+        f"Wait-Process -Id {pids} -Timeout 90 -ErrorAction SilentlyContinue; "
+        f"$new = '{lit(new_exe)}'; $cur = '{lit(current)}'; "
+        "for ($i = 0; $i -lt 60; $i++) { "
+        "  try { Move-Item -LiteralPath $new -Destination $cur -Force -ErrorAction Stop; break } "
+        "  catch { Start-Sleep -Seconds 1 } }; "
+        "Start-Process -FilePath $cur -ArgumentList '--updated'"
+    )
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(powershell), "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                      "-EncodedCommand", encoded], creationflags=detached, close_fds=True, env=independent_env())
 
 
 def update_installer_registry(version: str) -> bool:
@@ -213,10 +259,11 @@ def relaunch(exe: Path) -> None:
 def cleanup_after_update() -> None:
     """Al arrancar: borra el .exe anterior y las descargas sobrantes."""
     if can_self_update():
-        try:
-            Path(sys.executable).resolve().with_name("CorreoIA.old.exe").unlink(missing_ok=True)
-        except OSError:
-            pass  # aún en uso: se borrará en el próximo arranque
+        for old in Path(sys.executable).resolve().parent.glob("CorreoIA.old*.exe"):
+            try:
+                old.unlink()
+            except OSError:
+                pass  # aún en uso: se borrará en el próximo arranque
     folder = data_dir() / "downloads"
     if folder.exists():
         for f in folder.glob("CorreoIA-*"):

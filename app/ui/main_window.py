@@ -233,6 +233,14 @@ class MainWindow(ctk.CTk):
         updater.relaunch(exe)
         self.quit_app()
 
+    def finish_deferred_update(self) -> None:
+        """Cerrar del todo para que el proceso aparte coloque la versión nueva y la abra."""
+        self.service.shutdown(20)
+        if getattr(self, "instance_server", None):
+            self.instance_server.close()  # liberar el puerto para que la versión nueva arranque
+            self.instance_server = None
+        self.quit_app()
+
     def quit_app(self) -> None:
         self.service.stop_background()
         self.service.db.flush()  # guardar lo pendiente antes de cerrar

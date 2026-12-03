@@ -106,13 +106,20 @@ class UpdateDialog(ctk.CTkToplevel):
         def work():
             new_exe = updater.download_and_verify(self.info_label, progress)
             progress("Instalando…", None)
-            exe = updater.install(new_exe)
+            exe, deferred = updater.install(new_exe)
             updater.update_installer_registry(self.info["version"])
-            return exe
+            return exe, deferred
 
-        def done(exe):
-            self._set("Listo. Reiniciando CorreoIA con la versión nueva…", 1.0)
-            self.after(800, lambda: self.app.restart_into(exe))
+        def done(result):
+            exe, deferred = result
+            if deferred:
+                # Windows no dejó reemplazar el programa abierto: se termina al cerrar y se reabre solo
+                self._set("Windows no permitió reemplazar el programa abierto. CorreoIA se cerrará, "
+                          "terminará de instalar la versión nueva y se volverá a abrir sola en unos segundos…", 1.0)
+                self.after(2500, self.app.finish_deferred_update)
+            else:
+                self._set("Listo. Reiniciando CorreoIA con la versión nueva…", 1.0)
+                self.after(800, lambda: self.app.restart_into(exe))
 
         def fail(e):
             self.busy = False

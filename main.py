@@ -68,6 +68,13 @@ def main() -> None:
         window.instance_server = server
         holder["window"] = window
         window.mainloop()
+        # Ventana cerrada: guardar lo pendiente y terminar el proceso por completo, aunque quede algún
+        # hilo secundario vivo. Así el .exe queda libre (si no, una actualización no puede reemplazarlo).
+        try:
+            window.service.db.flush()
+        finally:
+            if getattr(sys, "frozen", False):
+                os._exit(0)
     except Exception:
         # En el .exe con --windowed no hay consola: guardamos el error en un archivo
         from app.paths import data_dir

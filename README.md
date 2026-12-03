@@ -309,6 +309,7 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 | No aparece el icono en la bandeja | Windows lo puede esconder en la flecha **^** junto al reloj. Arrástralo afuera para dejarlo fijo |
 | Los secretos "desaparecieron" | Pasa si cambias de usuario de Windows o reinstalas Windows, porque la clave de cifrado es por usuario. Vuelve a ingresar las contraseñas |
 | Gmail: "renumeró la bandeja" al aplicar acciones | Pulsa **Revisar** en la Bandeja y vuelve a intentarlo. Es una protección para no etiquetar ni archivar un correo equivocado |
+| La actualización falla con "Acceso denegado" | Pasaba hasta la versión 1.3.1. Instala la última versión con `CorreoIA-Setup.exe` desde la página de Releases: cierra todas las copias de CorreoIA y conserva tus datos. Desde la 1.3.2 la app reintenta y, si hace falta, termina la instalación al cerrarse |
 | Outlook: "hace falta el permiso Mail.ReadWrite" | Elimina la cuenta en Configuración y vuelve a agregarla, aceptando el permiso nuevo |
 | La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` y ejecuta `CorreoIA.exe --selftest resultado.txt` para ver qué componente falla |
 | Tras desinstalar, el `.exe` sigue ahí | El borrado espera hasta 60 segundos a que la app se cierre del todo. Si aún existe (por ejemplo, porque un antivirus lo tenía bloqueado), bórralo a mano |
@@ -418,7 +419,7 @@ La versión instalada se ve en la barra lateral (`v1.0.0`), en el título de la 
   - **Omitir esta versión:** no vuelve a avisar de esa versión. Sí avisará de la siguiente.
   - **Ver en GitHub.**
 - **Tus cuentas, correos y configuración se conservan**: están en `%APPDATA%\CorreoIA`, no en el `.exe`. El inicio con Windows sigue funcionando porque la ruta del programa no cambia.
-- El `.exe` anterior queda como `CorreoIA.old.exe` y se borra solo en el siguiente arranque.
+- El `.exe` anterior queda como `CorreoIA.old.exe` y se borra solo en el siguiente arranque. Si Windows no deja reemplazar el programa abierto, por ejemplo porque el antivirus lo está revisando, CorreoIA se cierra, termina de instalar la versión nueva en cuanto el archivo se libera y se vuelve a abrir sola.
 
 > ⚠️ **Requisito: los Releases deben ser públicos.** La app consulta `https://api.github.com/repos/midjeremy/correoIA/releases/latest` sin contraseña (poner una dentro del `.exe` sería inseguro). Mientras el repositorio sea **privado**, la app mostrará *"No hay versiones publicadas, o el repositorio de versiones no es público"* y no podrá avisar. Dos opciones:
 > - **Hacer público el repositorio `correoIA`.** El código no contiene contraseñas ni datos personales.

@@ -196,8 +196,65 @@ def test_install_keeps_previous_exe(tmp_path, monkeypatch):
     new = tmp_path / "nuevo.exe"
     new.write_bytes(b"nuevo")
     monkeypatch.setattr(updater.sys, "executable", str(cur))
-    updater.install(new)
+    assert updater.install(new) == (cur.resolve(), False)
     assert cur.read_bytes() == b"nuevo" and (tmp_path / "CorreoIA.old.exe").read_bytes() == b"viejo"
+
+
+def test_install_uses_another_name_if_old_copy_is_locked(tmp_path, monkeypatch):
+    """Caso real (1.3.0 → 1.3.1): CorreoIA.old.exe seguía bloqueado y Windows negó el acceso."""
+    cur = tmp_path / "CorreoIA.exe"
+    cur.write_bytes(b"viejo")
+    locked = tmp_path / "CorreoIA.old.exe"
+    locked.write_bytes(b"version-anterior-en-uso")
+    new = tmp_path / "nuevo.exe"
+    new.write_bytes(b"nuevo")
+    monkeypatch.setattr(updater.sys, "executable", str(cur))
+    real_unlink = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == "CorreoIA.old.exe":
+            raise PermissionError(5, "Acceso denegado")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    exe, deferred = updater.install(new)
+    assert not deferred and cur.read_bytes() == b"nuevo"
+    assert locked.read_bytes() == b"version-anterior-en-uso"  # no se tocó
+    assert [p.read_bytes() for p in tmp_path.glob("CorreoIA.old-*.exe")] == [b"viejo"]
+
+
+def test_install_defers_when_windows_refuses_the_rename(tmp_path, monkeypatch):
+    cur = tmp_path / "CorreoIA.exe"
+    cur.write_bytes(b"viejo")
+    new = tmp_path / "nuevo.exe"
+    new.write_bytes(b"nuevo")
+    monkeypatch.setattr(updater.sys, "executable", str(cur))
+    monkeypatch.setattr(updater.time, "sleep", lambda s: None)
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(src) == cur.resolve():
+            raise PermissionError(5, "Acceso denegado")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(updater.os, "replace", replace)
+    scheduled = []
+    monkeypatch.setattr(updater, "_schedule_replace_after_exit", lambda n, c: scheduled.append((n, c)))
+    exe, deferred = updater.install(new)
+    assert deferred and scheduled == [(new, cur.resolve())]
+    assert cur.read_bytes() == b"viejo"  # el programa actual sigue intacto hasta que se cierre
+
+
+def test_cleanup_removes_all_old_copies(tmp_path, monkeypatch):
+    cur = tmp_path / "CorreoIA.exe"
+    cur.write_bytes(b"x")
+    for name in ("CorreoIA.old.exe", "CorreoIA.old-123.exe"):
+        (tmp_path / name).write_bytes(b"viejo")
+    monkeypatch.setattr(updater.sys, "executable", str(cur))
+    monkeypatch.setattr(updater, "can_self_update", lambda: True)
+    monkeypatch.setattr(updater, "data_dir", lambda: tmp_path / "datos")
+    updater.cleanup_after_update()
+    assert sorted(p.name for p in tmp_path.glob("CorreoIA*.exe")) == ["CorreoIA.exe"]
 
 
 def test_relaunch_uses_independent_environment(monkeypatch):
