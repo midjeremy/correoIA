@@ -5,6 +5,17 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.4.1] - 2026-12-04
+### Correcciones
+- **Al actualizar desde la app aparecía el error** *"'UpdateDialog' object has no attribute 'info'"* justo después de instalar. La versión nueva sí quedaba instalada, pero la app no se reiniciaba sola.
+- **CorreoIA no abría en una instalación nueva** (sin cuentas agregadas): la pantalla de Configuración consultaba el PIN antes de prepararlo.
+
+### Calidad
+- Prueba nueva que revisa todas las ventanas y detecta atributos usados pero nunca definidos (el tipo de error de arriba).
+- Prueba nueva que abre la ventana principal y recorre todas las pantallas, con y sin cuentas.
+
+> Si actualizas desde la 1.3.2 o la 1.4.0, ese aviso puede aparecer una última vez al terminar: ciérralo, sal de CorreoIA desde la bandeja (clic derecho → Salir) y vuelve a abrirla. Ya tendrás la versión nueva.
+
 ## [1.4.0] - 2026-12-04
 ### Novedades
 - **PIN para abrir CorreoIA** (*Configuración → Seguridad*): de 4 a 8 dígitos. Se pide al abrir la app y, si quieres, tras N minutos sin uso o al ocultarla en la bandeja. Tras 3 intentos fallidos impone esperas crecientes. Mientras está bloqueada, los avisos no muestran asuntos ni contenido. Solo se guarda una huella del PIN (scrypt), nunca el PIN.

@@ -48,6 +48,10 @@ class MainWindow(ctk.CTk):
         self.geometry("1280x800")
         self.minsize(1050, 680)
         style_treeview(self)
+        # El PIN se prepara antes de crear las pantallas: Configuración lo consulta al mostrarse
+        self.pin = security.PinLock(self.service.env)
+        self.locked = False
+        self._last_activity = datetime.now()
         try:
             from PIL import ImageTk
 
@@ -108,9 +112,6 @@ class MainWindow(ctk.CTk):
         # PIN: bloqueo al abrir, por inactividad y al ocultar en la bandeja
         from .lock import LockScreen
 
-        self.pin = security.PinLock(self.service.env)
-        self.locked = False
-        self._last_activity = datetime.now()
         self.lock_screen = LockScreen(self, on_unlock=self._on_unlock)
         for seq in ("<Any-KeyPress>", "<Any-ButtonPress>", "<Motion>", "<MouseWheel>"):
             self.bind_all(seq, self._touch, add="+")

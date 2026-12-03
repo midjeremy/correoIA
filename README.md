@@ -319,6 +319,7 @@ La app crea el `.env` sola la primera vez y lo administra. **No lo edites a mano
 | No aparece el icono en la bandeja | Windows lo puede esconder en la flecha **^** junto al reloj. Arrástralo afuera para dejarlo fijo |
 | Los secretos "desaparecieron" | Pasa si cambias de usuario de Windows o reinstalas Windows, porque la clave de cifrado es por usuario. Vuelve a ingresar las contraseñas |
 | Gmail: "renumeró la bandeja" al aplicar acciones | Pulsa **Revisar** en la Bandeja y vuelve a intentarlo. Es una protección para no etiquetar ni archivar un correo equivocado |
+| Tras actualizar sale *"'UpdateDialog' object has no attribute 'info'"* | Pasaba en las versiones 1.3.2 y 1.4.0. La actualización sí se instaló: cierra el aviso, sal desde la bandeja (clic derecho → Salir) y vuelve a abrir CorreoIA. Corregido en la 1.4.1 |
 | La actualización falla con "Acceso denegado" | Pasaba hasta la versión 1.3.1. Instala la última versión con `CorreoIA-Setup.exe` desde la página de Releases: cierra todas las copias de CorreoIA y conserva tus datos. Desde la 1.3.2 la app reintenta y, si hace falta, termina la instalación al cerrarse |
 | Outlook: "hace falta el permiso Mail.ReadWrite" | Elimina la cuenta en Configuración y vuelve a agregarla, aceptando el permiso nuevo |
 | La app no abre | Revisa `%APPDATA%\CorreoIA\error.log` y ejecuta `CorreoIA.exe --selftest resultado.txt` para ver qué componente falla |
