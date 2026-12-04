@@ -172,6 +172,10 @@ def analyze(email: dict, trusted: set[str] | None = None) -> dict:
 def combine(heuristic: dict, ai_risk: str = "", ai_reason: str = "") -> dict:
     """Une el resultado sin IA con la opinión de la IA (gana el nivel más alto)."""
     ai_risk = ai_risk if ai_risk in LEVELS else ""
+    if ai_risk == "medio" and not heuristic.get("score"):
+        # Sin ninguna señal concreta, una duda "media" de la IA da demasiados avisos falsos
+        # (p. ej. correos que te envías a ti mismo). Un riesgo "alto" de la IA sí se muestra.
+        ai_risk = ""
     level = max(heuristic.get("level", ""), ai_risk, key=LEVELS.index)
     reasons = list(heuristic.get("reasons", []))
     if ai_risk and ai_reason:

@@ -5,6 +5,16 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.5.1] - 2026-12-04
+### Corregido
+- **Aviso "sin respuesta"**: la copia de tu propio correo (al enviártelo a ti mismo o con copia) ya no lo marca
+  como «Respondió». Tus otros correos solo cuentan si de verdad son una respuesta. Los avisos que la 1.5.0 cerró
+  por error vuelven a «Esperando respuesta».
+- **Detector de estafas**: tus propias cuentas cuentan como remitentes de confianza, y una duda «media» de la IA
+  sin ninguna señal concreta ya no muestra el aviso (un riesgo «alto» de la IA sí). Los avisos falsos de este
+  tipo que ya estaban guardados se quitan solos al abrir la app.
+- El recuadro rojo de aviso ya no corta el texto: el botón «No es estafa» quedó debajo.
+
 ## [1.5.0] - 2026-12-04
 ### Novedades
 - **Gastos y facturas** (nueva sección *💳 Gastos y envíos*): la IA anota empresa, monto, moneda, fecha y si está por pagar o pagado en cada factura, boleta, cobro o compra. Total por mes, lo por pagar, gráfico por empresa, edición a mano y **exportación a Excel**. El botón *Buscar en correos anteriores* revisa los últimos 4 meses, con el costo estimado antes de empezar.

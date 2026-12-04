@@ -679,15 +679,34 @@ class MailService:
         """Correos anteriores a la 1.5.0: revisión de estafas sin IA con lo que se tiene guardado."""
         if not self.db.settings.get("detect_scams", True):
             return 0
-        trusted = self.db.trusted_senders()
+        trusted = self._trusted()
+        own = self._own_addresses()
+        fix = not self.db.settings.get("risk_fix_v")
         updates = {}
         for e in self.db.emails():
-            if "risk" not in e:
+            risk = e.get("risk")
+            if risk is None:
                 r = phishing.analyze(e, trusted)
                 updates[e["key"]] = {"risk": {"level": r["level"], "reasons": r["reasons"]}}
+            elif fix and risk.get("level") and not risk.get("dismissed"):
+                # 1.5.1: corrige avisos falsos de la 1.5.0 (correos propios, o solo la IA con nivel medio)
+                heur = e.get("risk_h") or {}
+                reasons = risk.get("reasons", [])
+                ai_only = (heur.get("score") == 0 if heur else reasons and all(r.startswith("IA:") for r in reasons))
+                if sender_address(e.get("from", "")) in own or (risk["level"] == "medio" and ai_only):
+                    updates[e["key"]] = {"risk": {"level": "", "reasons": []}}
+        if fix:
+            self.db.set_setting("risk_fix_v", 1)
         if updates:
             self.db.update_emails_bulk(updates)
         return len(updates)
+
+    def _own_addresses(self) -> set[str]:
+        return {a["email"].lower() for a in self.db.accounts() if a.get("email")}
+
+    def _trusted(self) -> set[str]:
+        """Remitentes de confianza: los marcados por el usuario y sus propias cuentas."""
+        return set(self.db.trusted_senders()) | self._own_addresses()
 
     def mark_not_scam(self, key: str, trust_sender: bool = True) -> None:
         e = self._email(key)
@@ -709,7 +728,7 @@ class MailService:
         pdfs = d.pop("pdf_texts", [])
         fields = {k: v for k, v in d.items() if k != "links" and v not in (None, "")}
         if self.db.settings.get("detect_scams", True) and not (e.get("risk") or {}).get("dismissed"):
-            heur = phishing.analyze({**e, **d}, self.db.trusted_senders())
+            heur = phishing.analyze({**e, **d}, self._trusted())
             fields["risk_h"] = heur
             fields["risk"] = {"level": heur["level"], "reasons": heur["reasons"]}
         fields["details_v"] = 1
@@ -879,28 +898,49 @@ class MailService:
                                     due=(now + timedelta(days=days)).isoformat(), days=days)
 
     def check_replies(self) -> int:
-        """Marca como respondidos los seguimientos que ya tienen respuesta en la bandeja."""
-        from .providers.base import normalize_subject
-
+        """Marca como respondidos los seguimientos que ya tienen respuesta en la bandeja.
+        No cuenta la copia del propio correo enviado (si te lo enviaste a ti o con copia), ni otros
+        correos tuyos que no sean una respuesta."""
+        own = self._own_addresses()
+        keys = {e["key"]: e for e in self.db.emails()}
+        # 1.5.1: reabre los que la 1.5.0 dio por respondidos con la copia del propio correo
+        for f in self.db.followups("replied"):
+            e = keys.get(f.get("replied_key", ""))
+            if e and not self._is_reply(f, e, own):
+                self.db.update_followup(f["id"], status="pending", replied_key="", replied_at="")
         pending = self.db.followups("pending")
         if not pending:
             return 0
-        emails = self.db.emails()
+        emails = list(keys.values())
         found = 0
         for f in pending:
-            subj = normalize_subject(f["subject"])
             for e in emails:
                 if (e.get("date") or "") < f["sent_at"][:16] or e["account_id"] != f["account_id"]:
                     continue
-                by_header = f.get("message_id") and f["message_id"] in f'{e.get("in_reply_to", "")} {e.get("references", "")}'
-                by_person = sender_address(e.get("from", "")) in f["to"] and (
-                    normalize_subject(e.get("subject", "")) == subj or not subj)
-                if by_header or by_person:
+                if self._is_reply(f, e, own):
                     self.db.update_followup(f["id"], status="replied", replied_key=e["key"],
                                             replied_at=e.get("date", ""))
                     found += 1
                     break
         return found
+
+    @staticmethod
+    def _is_reply(f: dict, e: dict, own: set[str]) -> bool:
+        from .providers.base import has_reply_prefix, normalize_subject
+
+        mid = f.get("message_id") or ""
+        if mid and e.get("message_id") == mid:
+            return False  # es el mismo correo que enviaste
+        if mid and mid in f'{e.get("in_reply_to", "")} {e.get("references", "")}':
+            return True
+        sender = sender_address(e.get("from", ""))
+        subj = normalize_subject(f["subject"])
+        same_subject = normalize_subject(e.get("subject", "")) == subj or not subj
+        if sender in own:
+            # un correo tuyo solo cuenta si de verdad es una respuesta (te escribiste a ti mismo)
+            return sender in f["to"] and same_subject and has_reply_prefix(e.get("subject", "")) \
+                and not has_reply_prefix(f["subject"])
+        return sender in f["to"] and same_subject
 
     def check_followups_due(self, now: datetime | None = None) -> list[dict]:
         now = now or datetime.now()
@@ -952,7 +992,7 @@ class MailService:
         else:
             emails, last = prov.fetch(state.get("last_date"), limit)
             new_state = {"last_date": last}
-        trusted = self.db.trusted_senders()
+        trusted = self._trusted()
         for e in emails:
             e["account_id"] = account["id"]
             self._prepare_new_email(e, trusted)
@@ -1036,7 +1076,7 @@ class MailService:
         extras = {k: {f: r.pop(f) for f in EXTRA_FIELDS if f in r} for k, r in results.items()}
         by_key = {e["key"]: e for e in pending}
         detect = self.db.settings.get("detect_scams", True)
-        trusted = self.db.trusted_senders()
+        trusted = self._trusted()
         for k, r in results.items():
             e = by_key.get(k)
             if not e:

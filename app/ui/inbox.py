@@ -117,11 +117,11 @@ class InboxView(ctk.CTkFrame):
         self.d_risk = ctk.CTkFrame(det, fg_color=("#ffe3e3", "#3b1219"), corner_radius=8)
         self.d_risk.grid(row=3, column=0, sticky="ew", padx=14, pady=(8, 0))
         self.d_risk.grid_columnconfigure(0, weight=1)
-        self.d_risk_label = ctk.CTkLabel(self.d_risk, text="", justify="left", anchor="w", wraplength=250,
+        self.d_risk_label = ctk.CTkLabel(self.d_risk, text="", justify="left", anchor="w", wraplength=315,
                                          text_color=RISK_COLOR)
-        self.d_risk_label.grid(row=0, column=0, sticky="ew", padx=10, pady=8)
+        self.d_risk_label.grid(row=0, column=0, sticky="ew", padx=10, pady=(8, 4))
         ctk.CTkButton(self.d_risk, text="No es estafa", width=90, fg_color="transparent", border_width=1,
-                      text_color=("gray10", "gray90"), command=self.not_scam).grid(row=0, column=1, padx=8)
+                      text_color=("gray10", "gray90"), command=self.not_scam).grid(row=1, column=0, sticky="w", padx=10, pady=(0, 8))
         self.d_risk.grid_remove()
         sumbox.grid(row=4, column=0, sticky="ew", padx=14, pady=8)
         ctk.CTkLabel(sumbox, text="Resumen", font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=10, pady=(6, 0))
