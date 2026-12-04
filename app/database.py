@@ -42,6 +42,7 @@ _DEFAULT = {
     "followups": [],     # correos enviados de los que se espera respuesta
     "unsubscribed": {},  # remitente -> fecha en que te diste de baja
     "trusted_senders": [],  # remitentes marcados como "no es estafa"
+    "templates": [],     # plantillas de correo guardadas
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -282,6 +283,13 @@ class JsonDB:
             self.data["accounts"].append(acc)
             self.save()
             return acc
+
+    def update_account(self, account_id: str, **fields) -> None:
+        with self._lock:
+            for a in self.data["accounts"]:
+                if a["id"] == account_id:
+                    a.update(fields)
+            self.save()
 
     def remove_account(self, account_id: str) -> None:
         with self._lock:
@@ -560,6 +568,19 @@ class JsonDB:
         with self._lock:
             self.data[name] = [x for x in self.data.setdefault(name, []) if x["id"] != item_id]
             self.save()
+
+    # plantillas de correo
+    def templates(self) -> list[dict]:
+        return sorted(self._items("templates"), key=lambda x: x.get("name", "").lower())
+
+    def add_template(self, name: str, subject: str, body: str) -> dict:
+        return self._add_item("templates", {"name": name.strip(), "subject": subject, "body": body}, limit=500)
+
+    def update_template(self, template_id: str, **fields) -> None:
+        self._update_item("templates", template_id, **fields)
+
+    def remove_template(self, template_id: str) -> None:
+        self._remove_item("templates", template_id)
 
     # gastos
     def expenses(self) -> list[dict]:

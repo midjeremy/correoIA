@@ -195,7 +195,7 @@ class GmailProvider:
 
     # ---------- enviar ----------
     def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False,
-             attachments: list | None = None) -> str:
+             attachments: list | None = None, html_body: str | None = None) -> str:
         check_attachments(attachments or [], "gmail")
         msg = EmailMessage()
         msg["From"] = formataddr((self.display_name, self.address)) if self.display_name else self.address
@@ -207,6 +207,9 @@ class GmailProvider:
         if html:
             msg.set_content("Este correo requiere un cliente compatible con HTML.")
             msg.add_alternative(body, subtype="html")
+        elif html_body:  # firma con formato: texto simple + HTML
+            msg.set_content(body)
+            msg.add_alternative(html_body, subtype="html")
         else:
             msg.set_content(body)
         for path in attachments or []:

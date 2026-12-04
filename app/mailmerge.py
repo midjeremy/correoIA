@@ -183,6 +183,23 @@ def render(text: str, row: dict) -> str:
     return render_template(PLACEHOLDER_RE.sub(repl, text or ""))
 
 
+def custom_vars(*texts: str) -> list[str]:
+    """Variables propias de una plantilla ({nombre}, {monto}…), sin las de fecha y hora, en orden."""
+    out: list[str] = []
+    for text in texts:
+        for m in PLACEHOLDER_RE.finditer(text or ""):
+            name = m.group(1).strip()
+            if name and norm(name) not in BUILTIN_VARS and norm(name) not in [norm(x) for x in out]:
+                out.append(name)
+    return out
+
+
+def fill(text: str, values: dict) -> str:
+    """Reemplaza solo las variables propias indicadas; deja {fecha}, {hora}… para el momento del envío."""
+    lookup = {norm(k): v for k, v in values.items()}
+    return PLACEHOLDER_RE.sub(lambda m: lookup.get(norm(m.group(1)), m.group(0)), text or "")
+
+
 def example_csv() -> str:
     return ("nombre;correo;monto;vencimiento\n"
             "Ana Pérez;ana@ejemplo.com;$120;15/12/2026\n"

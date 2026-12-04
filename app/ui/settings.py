@@ -10,7 +10,9 @@ from .. import secure_env as se
 from ..paths import data_dir
 from .ai_settings import AISettings
 from .backup_dialogs import CreateBackupDialog, choose_and_restore
+from .. import signature as sigmod
 from .common import Toast, account_label, run_bg
+from .templates_ui import SignatureDialog, TemplatesDialog
 from .uninstall import UninstallDialog
 from ..updater import RELEASES_PAGE
 from ..version import __version__
@@ -35,6 +37,8 @@ class SettingsView(ctk.CTkScrollableFrame):
                       command=self.add_gmail).pack(side="left")
         ctk.CTkButton(row, text="+ Agregar Outlook / Hotmail", fg_color="#1971c2", hover_color="#1864ab",
                       command=self.add_outlook).pack(side="left", padx=8)
+        ctk.CTkButton(row, text="📄 Plantillas de correo…", width=10, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=lambda: TemplatesDialog(self.app)).pack(side="right")
 
         # ---------------- Outlook client id
         box = self._section(2, "Outlook: ID de aplicación de Azure (necesario solo para Outlook)")
@@ -254,6 +258,10 @@ class SettingsView(ctk.CTkScrollableFrame):
                           command=lambda acc=a: self.remove_account(acc)).pack(side="right", padx=6)
             ctk.CTkButton(r, text="Probar", width=70,
                           command=lambda acc=a: self.test_account(acc)).pack(side="right")
+            ctk.CTkButton(r, text="✍ Firma" + (" ✓" if sigmod.has_signature(a) else ""), width=80,
+                          fg_color="transparent", border_width=1, text_color=("gray10", "gray90"),
+                          command=lambda acc=a: SignatureDialog(self.app, acc, on_saved=self.refresh)).pack(
+                side="right", padx=(0, 6))
         self._sync_tray_widgets()
         cid = svc.env.get(se.OUTLOOK_CLIENT_ID) or ""
         self.client_id.delete(0, "end")

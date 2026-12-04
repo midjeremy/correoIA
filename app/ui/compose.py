@@ -8,7 +8,9 @@ import customtkinter as ctk
 
 from ..services import REPEAT_OPTIONS, first_future_run
 from ..providers.base import ATTACH_LIMITS_MB, ProviderError, check_attachments
+from .. import signature as sigmod
 from .common import Toast, account_label, run_bg, text_box_get, text_box_set
+from .templates_ui import SignatureDialog, fill_template, save_as_template, templates_menu
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -22,14 +24,24 @@ class ComposeView(ctk.CTkFrame):
 
         ctk.CTkLabel(self, text="Redactar", font=ctk.CTkFont(size=24, weight="bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        self.tpl_btn = ctk.CTkButton(self, text="📄  Plantillas ▾", width=150, fg_color="transparent", border_width=1,
+                                     text_color=("gray10", "gray90"), command=self.templates)
+        self.tpl_btn.grid(row=0, column=1, sticky="e", pady=(0, 12))
 
         def label(row, text):
             ctk.CTkLabel(self, text=text, anchor="w", width=90).grid(row=row, column=0, sticky="nw", pady=6)
 
         label(1, "Desde")
         self.acc_var = ctk.StringVar()
-        self.acc_menu = ctk.CTkOptionMenu(self, variable=self.acc_var, values=["(sin cuentas)"])
-        self.acc_menu.grid(row=1, column=1, sticky="ew", pady=6)
+        acc_row = ctk.CTkFrame(self, fg_color="transparent")
+        acc_row.grid(row=1, column=1, sticky="ew", pady=6)
+        self.acc_menu = ctk.CTkOptionMenu(acc_row, variable=self.acc_var, values=["(sin cuentas)"],
+                                          command=lambda _v: self._update_signature(reset=True))
+        self.acc_menu.pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(acc_row, text="Editar firma", width=100, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.edit_signature).pack(side="right", padx=(8, 0))
+        self.sig_check = ctk.CTkCheckBox(acc_row, text="✍ Agregar firma", state="disabled")
+        self.sig_check.pack(side="right", padx=(12, 0))
 
         label(2, "Para")
         self.to = ctk.CTkEntry(self, placeholder_text="correo@ejemplo.com, otro@ejemplo.com")
@@ -97,6 +109,51 @@ class ComposeView(ctk.CTkFrame):
         self.acc_menu.configure(values=labels)
         if self.acc_var.get() not in labels:
             self.acc_var.set(labels[0])
+            self._update_signature(reset=True)
+        else:
+            self._update_signature()
+
+    def _account(self) -> dict | None:
+        acc_id = self._account_id()
+        return self.app.service.db.get_account(acc_id) if acc_id else None
+
+    def _update_signature(self, reset: bool = False) -> None:
+        """La casilla de firma: marcada si la cuenta tiene firma; desactivada si no tiene."""
+        has = sigmod.has_signature(self._account())
+        was_disabled = self.sig_check.cget("state") == "disabled"
+        self.sig_check.configure(state="normal" if has else "disabled",
+                                 text="✍ Agregar firma" if has else "✍ Sin firma")
+        if not has:
+            self.sig_check.deselect()
+        elif reset or was_disabled:
+            self.sig_check.select()
+
+    def edit_signature(self) -> None:
+        acc = self._account()
+        if not acc:
+            Toast(self.app, "Primero agrega una cuenta en Configuración.", "error")
+            return
+        SignatureDialog(self.app, acc, on_saved=lambda: self._update_signature(reset=True))
+
+    # ------------------------------------------------------------ plantillas
+    def templates(self) -> None:
+        templates_menu(self.tpl_btn, self.app, self.use_template,
+                       on_save=lambda: save_as_template(self.app, self.subject.get().strip(), text_box_get(self.body)))
+
+    def use_template(self, tpl: dict) -> None:
+        fill_template(self.app, tpl, self._insert_template)
+
+    def _insert_template(self, subject: str, body: str) -> None:
+        if subject and not self.subject.get().strip():
+            self.subject.insert(0, subject)
+        current = text_box_get(self.body)
+        if not current.strip():
+            text_box_set(self.body, body)
+        elif current.startswith("\n"):  # respuesta: el texto va antes del correo citado
+            self.body.insert("1.0", body)
+        else:
+            self.body.insert("insert", body)
+        self.body.focus_set()
 
     def _account_id(self) -> str | None:
         return next((a["id"] for a in self.app.service.db.accounts() if account_label(a) == self.acc_var.get()), None)
@@ -130,6 +187,7 @@ class ComposeView(ctk.CTkFrame):
             "body": text_box_get(self.body), "separate": bool(self.separate.get()),
             "attachments": list(self.attachments),
             "followup_days": int(self.followup_days.get().split()[0]) if self.followup.get() else 0,
+            "signature": bool(self.sig_check.get()),
         }
 
     def send_now(self) -> None:
@@ -188,6 +246,7 @@ class ComposeView(ctk.CTkFrame):
         text_box_set(self.body, "")
         self.separate.deselect()
         self.followup.deselect()
+        self._update_signature(reset=True)
         self.attachments = []
         self.render_attachments()
 
@@ -234,7 +293,7 @@ class ComposeView(ctk.CTkFrame):
         acc = self.app.service.db.get_account(account_id)
         if acc:
             self.acc_var.set(account_label(acc))
-        self.clear()
+        self.clear()  # también ajusta la casilla de firma a la cuenta elegida
         self.to.insert(0, to)
         self.subject.insert(0, subject)
         text_box_set(self.body, body)

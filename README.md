@@ -765,3 +765,18 @@ Al redactar, marca **⏳ Avisarme si no responden en N días** (1 a 14). Si en e
 - **✉ Escribir recordatorio** prepara en Redactar un correo de seguimiento cordial para que lo revises y envíes.
 - **Marcar como hecha** lo cierra; **Cambiar fecha** cambia el día del aviso.
 
+
+## 28. Plantillas de correo
+
+Guarda tus mensajes frecuentes y úsalos con un clic desde **Redactar → 📄 Plantillas ▾**.
+- **💾 Guardar este correo como plantilla…** guarda el asunto y el mensaje que tienes escrito.
+- **⚙ Administrar plantillas…** (también en *Configuración → Cuentas de correo*) permite crear, editar y borrar.
+- Variables: escribe `{nombre}`, `{monto}` o las que quieras. Al usar la plantilla en Redactar, CorreoIA te pide el valor de cada una; en el **Envío masivo** salen de las columnas del Excel. `{fecha}` `{hora}` `{dia}` `{mes}` `{anio}` se completan solas al enviar.
+- Si estás respondiendo un correo, el texto de la plantilla se pone antes del correo citado.
+
+## 29. Firma
+
+Cada cuenta puede tener su firma: **Configuración → Cuentas de correo → ✍ Firma** (o **Editar firma** en Redactar).
+- **Texto simple** o **Con formato**: el nombre (primera línea) va en negrita y del color que elijas, el resto en gris, y las páginas web y correos quedan como enlaces. La vista previa muestra cómo se verá.
+- Se agrega al enviar, al final del mensaje (antes del texto citado si es una respuesta). En cada correo puedes desmarcar **✍ Agregar firma**.
+- Funciona en Redactar, en los envíos programados y en el Envío masivo (casilla junto a *Desde*).

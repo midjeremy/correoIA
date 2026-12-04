@@ -225,7 +225,7 @@ class OutlookProvider:
 
     # ---------- enviar ----------
     def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False,
-             attachments: list | None = None) -> None:
+             attachments: list | None = None, html_body: str | None = None) -> None:
         check_attachments(attachments or [], "outlook")
 
         def rcpts(value):
@@ -234,7 +234,8 @@ class OutlookProvider:
         payload = {
             "message": {
                 "subject": subject,
-                "body": {"contentType": "HTML" if html else "Text", "content": body},
+                "body": {"contentType": "HTML" if html or html_body else "Text",
+                         "content": html_body if html_body and not html else body},
                 "toRecipients": rcpts(to),
                 "ccRecipients": rcpts(cc),
             },

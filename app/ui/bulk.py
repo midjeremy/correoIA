@@ -8,6 +8,8 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 from .. import mailmerge as mm
+from .. import signature as sigmod
+from .templates_ui import fill_template, save_as_template, templates_menu
 from .common import Toast, account_label, fmt_date, make_tree, run_bg, text_box_get, text_box_set
 
 MUTED = ("gray35", "gray65")
@@ -69,6 +71,11 @@ class BulkView(ctk.CTkScrollableFrame):
         self.acc_menu = ctk.CTkOptionMenu(row, variable=self.acc_var, values=["(sin cuentas)"], width=320,
                                           command=lambda _v: self.update_limits())
         self.acc_menu.pack(side="left")
+        self.tpl_btn = ctk.CTkButton(row, text="📄  Plantillas ▾", width=150, fg_color="transparent", border_width=1,
+                                     text_color=("gray10", "gray90"), command=self.templates)
+        self.tpl_btn.pack(side="right")
+        self.sig_check = ctk.CTkCheckBox(row, text="✍ Agregar firma", state="disabled")
+        self.sig_check.pack(side="left", padx=16)
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.pack(fill="x", padx=12, pady=4)
         ctk.CTkLabel(row, text="Asunto:", width=70, anchor="w").pack(side="left")
@@ -268,6 +275,7 @@ class BulkView(ctk.CTkScrollableFrame):
             return None
 
     def update_limits(self) -> None:
+        self._update_signature()
         acc = self._account()
         n = len(self._valid_rows())
         if not acc:
@@ -277,6 +285,31 @@ class BulkView(ctk.CTkScrollableFrame):
         txt = f"Límite aproximado de {'Gmail' if acc['type'] == 'gmail' else 'Outlook'}: ~{limit} destinatarios por día."
         self.limits.configure(text=txt + (f"  ⚠ Tu lista tiene {n}." if n > limit else ""),
                               text_color="#e5484d" if n > limit else MUTED)
+
+    # ------------------------------------------------------------ plantillas y firma
+    def templates(self) -> None:
+        templates_menu(self.tpl_btn, self.app, self.use_template,
+                       on_save=lambda: save_as_template(self.app, self.subject.get().strip(), text_box_get(self.body)))
+
+    def use_template(self, tpl: dict) -> None:
+        # Aquí las variables no se preguntan: salen de las columnas del Excel en cada fila
+        def apply(subject: str, body: str) -> None:
+            if subject:
+                self.subject.delete(0, "end")
+                self.subject.insert(0, subject)
+            text_box_set(self.body, body)
+            self.update_preview()
+
+        fill_template(self.app, tpl, apply, ask_vars=False)
+
+    def _update_signature(self) -> None:
+        has = sigmod.has_signature(self._account())
+        if has and self.sig_check.cget("state") == "disabled":
+            self.sig_check.select()
+        self.sig_check.configure(state="normal" if has else "disabled",
+                                 text="✍ Agregar firma" if has else "✍ Sin firma (créala en Redactar o Configuración)")
+        if not has:
+            self.sig_check.deselect()
 
     def _check_ready(self) -> tuple[dict, str, str] | None:
         acc = self._account()
@@ -297,7 +330,8 @@ class BulkView(ctk.CTkScrollableFrame):
             return
         acc, subject, body = ready
         row = self._valid_rows()[min(self.preview_index, len(self._valid_rows()) - 1)]
-        run_bg(self, lambda: self.app.service.send_test(acc["id"], subject, body, row),
+        sig = bool(self.sig_check.get())
+        run_bg(self, lambda: self.app.service.send_test(acc["id"], subject, body, row, signature=sig),
                lambda to: Toast(self.app, f"Prueba enviada a {to} (con los datos del destinatario mostrado).", "ok", 7000),
                lambda e: Toast(self.app, f"No se pudo enviar la prueba: {e}", "error", 8000))
 
@@ -325,7 +359,8 @@ class BulkView(ctk.CTkScrollableFrame):
             return
         name = f"{self.path.stem if self.path else 'Envío'} · {datetime.now():%d/%m %H:%M}"
         try:
-            c = self.app.service.create_campaign(name, acc["id"], subject, body, self.rows, delay)
+            c = self.app.service.create_campaign(name, acc["id"], subject, body, self.rows, delay,
+                                                 signature=bool(self.sig_check.get()))
         except Exception as e:  # noqa: BLE001
             Toast(self.app, str(e), "error")
             return

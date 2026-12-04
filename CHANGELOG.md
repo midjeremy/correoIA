@@ -5,6 +5,14 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.6.0] - 2026-12-04
+### Agregado
+- **Plantillas de correo**: guarda tus mensajes frecuentes y úsalos desde Redactar o el Envío masivo
+  (botón «📄 Plantillas»). Con variables como `{nombre}` o `{monto}`: en Redactar se te pide su valor; en el
+  envío masivo salen del Excel.
+- **Firma por cuenta**, en texto simple o con formato (nombre en negrita y color, enlaces), con vista previa.
+  Se agrega al enviar (también en programados y envío masivo) y se puede desmarcar en cada correo.
+
 ## [1.5.1] - 2026-12-04
 ### Corregido
 - **Aviso "sin respuesta"**: la copia de tu propio correo (al enviártelo a ti mismo o con copia) ya no lo marca

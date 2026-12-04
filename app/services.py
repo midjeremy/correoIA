@@ -20,7 +20,7 @@ from . import mailmerge
 from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
 from . import paths
-from . import phishing
+from . import phishing, signature as sigmod
 from .providers.base import ProviderError, is_dangerous, safe_filename, split_addresses
 from .providers.gmail import GmailProvider
 from .providers.outlook import OutlookProvider
@@ -289,7 +289,7 @@ class MailService:
     CAMPAIGN_MAX_FAILS = 3  # fallos seguidos antes de pausar (p. ej. contraseña revocada o límite del proveedor)
 
     def create_campaign(self, name: str, account_id: str, subject: str, body: str,
-                        rows: list[dict], delay: float = 3.0) -> dict:
+                        rows: list[dict], delay: float = 3.0, signature: bool = False) -> dict:
         """rows: filas ya validadas (con _email y _status). Solo se envía a las válidas."""
         valid = [r for r in rows if r.get("_status") == "ok"]
         if not valid:
@@ -300,15 +300,16 @@ class MailService:
                    "status": "pending", "error": "", "sent_at": ""} for r in valid]
         return self.db.add_campaign({"name": name, "account_id": account_id, "subject": subject, "body": body,
                                      "delay": max(0.0, float(delay)), "status": "ready", "note": "",
-                                     "rows": stored, "sent": 0, "failed": 0})
+                                     "rows": stored, "sent": 0, "failed": 0, "signature": bool(signature)})
 
-    def send_test(self, account_id: str, subject: str, body: str, row: dict) -> str:
+    def send_test(self, account_id: str, subject: str, body: str, row: dict, signature: bool = False) -> str:
         """Envía la fila de ejemplo a la propia cuenta, para ver cómo queda."""
         account = self.db.get_account(account_id)
         if not account:
             raise ProviderError("La cuenta ya no existe.")
         subj = "[PRUEBA] " + mailmerge.render(subject, row)
-        self.provider(account).send(account["email"], subj, mailmerge.render(body, row))
+        extra = self._signed(account, mailmerge.render(body, row), signature)
+        self.provider(account).send(account["email"], subj, extra.pop("body"), **extra)
         self.db.log_sent(account_id, account["email"], subj, True, source="masivo (prueba)")
         return account["email"]
 
@@ -365,9 +366,10 @@ class MailService:
                 return
             first = False
             subject = mailmerge.render(c["subject"], row["vars"])
-            body = mailmerge.render(c["body"], row["vars"])
+            extra = self._signed(account, mailmerge.render(c["body"], row["vars"]), c.get("signature", False))
+            body = extra.pop("body")
             try:
-                prov.send(row["email"], subject, body)
+                prov.send(row["email"], subject, body, **extra)
                 sent += 1
                 fails_in_a_row = 0
                 self.db.update_campaign(campaign_id, i, {"status": "sent", "error": "", "sent_at": now_iso()}, sent=sent)
@@ -1121,15 +1123,26 @@ class MailService:
         return self.analyze_pending()
 
     # ------------------------------------------------------------ enviar
+    @staticmethod
+    def _signed(account: dict, body: str, signature: bool) -> dict:
+        """{body, [html_body]} con la firma de la cuenta agregada, si se pidió y existe."""
+        if not signature or not sigmod.has_signature(account):
+            return {"body": body}
+        plain, html_body = sigmod.apply(body, account.get("signature"))
+        return {"body": plain, "html_body": html_body} if html_body else {"body": plain}
+
     def send(self, account_id: str, to: str, subject: str, body: str, cc: str = "",
              separate: bool = False, source: str = "manual", attachments: list | None = None,
-             followup_days: int = 0) -> tuple[int, list[str]]:
-        """Envía un correo. Con separate=True envía uno por destinatario (sin exponer a los demás)."""
+             followup_days: int = 0, signature: bool = False) -> tuple[int, list[str]]:
+        """Envía un correo. Con separate=True envía uno por destinatario (sin exponer a los demás).
+        Con signature=True agrega la firma de la cuenta (si tiene)."""
         account = self.db.get_account(account_id)
         if not account:
             raise ProviderError("La cuenta ya no existe.")
         prov = self.provider(account)
         subject, body = render_template(subject), render_template(body)
+        extra = self._signed(account, body, signature)
+        body = extra.pop("body")
         recipients = split_addresses(to)
         if not recipients:
             raise ProviderError("Indica al menos un destinatario.")
@@ -1139,9 +1152,9 @@ class MailService:
             to_str = ", ".join(group)
             try:
                 if attachments:
-                    message_id = prov.send(to_str, subject, body, cc=cc, attachments=list(attachments))
+                    message_id = prov.send(to_str, subject, body, cc=cc, attachments=list(attachments), **extra)
                 else:
-                    message_id = prov.send(to_str, subject, body, cc=cc)
+                    message_id = prov.send(to_str, subject, body, cc=cc, **extra)
                 ok += 1
                 if followup_days:
                     self._create_followup(account_id, group, subject, int(followup_days),
@@ -1220,7 +1233,8 @@ class MailService:
                 ok, errors = self.send(job["account_id"], job["to"], job["subject"], job["body"],
                                        cc=job.get("cc", ""), separate=job.get("separate", False),
                                        source="programado", attachments=job.get("attachments") or None,
-                                       followup_days=int(job.get("followup_days") or 0))
+                                       followup_days=int(job.get("followup_days") or 0),
+                                       signature=bool(job.get("signature")))
             except Exception as e:  # noqa: BLE001 - sin esto el trabajo se reintentaría cada 20 s sin fin
                 errors = [str(e)]
                 self.db.log_sent(job["account_id"], job["to"], job["subject"], False, str(e), source="programado")
