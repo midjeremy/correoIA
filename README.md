@@ -8,7 +8,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Resume y categoriza** cada correo como *Importante*, *Poco importante* o *No importante*.
 - **Tareas y fechas límite** detectadas por la IA en tus correos, con recordatorios.
 - **Pregunta a tus correos** en lenguaje normal ("¿cuánto pagué este mes?"), con la respuesta citando los correos.
-- **Adjunta archivos** al redactar y en los envíos programados.
+- **Adjunta archivos** al redactar y en los envíos programados, y **abre o guarda los adjuntos** de los correos recibidos.
 - **PIN para abrir la app** y **respaldo** de tus datos para pasarlos a otro PC.
 - **Ordena tu bandeja real** (opcional): etiquetas en Gmail según la categoría y archivar o marcar como leídos los "No importante".
 - **Instalador de Windows** con acceso directo y entrada en "Agregar o quitar programas".
@@ -42,7 +42,7 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 16. [Acciones en tu bandeja de Gmail / Outlook](#16-acciones-en-tu-bandeja-de-gmail--outlook)
 17. [Tareas y fechas límite](#17-tareas-y-fechas-límite)
 18. [Preguntar a tus correos](#18-preguntar-a-tus-correos)
-19. [Adjuntar archivos](#19-adjuntar-archivos)
+19. [Adjuntar archivos y ver los recibidos](#19-adjuntar-archivos-y-ver-los-recibidos)
 20. [PIN para abrir CorreoIA](#20-pin-para-abrir-correoia)
 21. [Respaldo y restauración](#21-respaldo-y-restauración)
 
@@ -296,6 +296,7 @@ En el `.exe`: **`%APPDATA%\CorreoIA\`**. Puedes abrir la carpeta desde *Configur
 |---|---|---|
 | `data.json` | Cuentas (correo y tipo), correos con resumen y categoría, tareas, envíos programados, historial, uso de IA, reglas aprendidas, resúmenes diarios y ajustes | No (sin secretos) |
 | `adjuntos\` | Copias de los archivos adjuntos de los envíos programados; se borran al enviarse | No |
+| `adjuntos_abiertos\` | Adjuntos recibidos que abriste desde la Bandeja; se borran solos a los 2 días | No |
 | `cuerpos.jsonl` | El texto de los correos guardados, una línea por correo. Va aparte para que `data.json` sea liviano y se guarde rápido | No (mismo contenido que tu bandeja) |
 | `.env` | Contraseñas de aplicación de Gmail, tokens de Outlook, API key de Anthropic, Client ID de Azure | **Sí** |
 | `error.log` | Solo aparece si la app falla al iniciar | No |
@@ -622,7 +623,7 @@ La app solo conoce los correos que guardó (los últimos que trajo de tu bandeja
 
 ---
 
-## 19. Adjuntar archivos
+## 19. Adjuntar archivos y ver los recibidos
 
 En **Redactar**, pulsa **📎 Adjuntar archivos…** y elige uno o varios archivos. Cada uno aparece con su tamaño y una ✖ para quitarlo, junto al total.
 
@@ -634,6 +635,20 @@ En **Redactar**, pulsa **📎 Adjuntar archivos…** y elige uno o varios archiv
 - Si superas el límite, la app te avisa antes de enviar.
 - **Envíos programados:** al programar, la app guarda **su propia copia** de los adjuntos (carpeta `adjuntos` en tus datos). Así se envían aunque muevas o borres los originales. La copia se borra después del envío; en los repetitivos, al eliminar el envío programado.
 - El envío masivo todavía no admite adjuntos.
+
+### Adjuntos de los correos recibidos
+
+En la **Bandeja**, los correos con adjuntos llevan un 📎 en el asunto. Al seleccionar uno, el panel de detalle muestra cada archivo con su tamaño y dos botones:
+
+- **Abrir:** lo descarga a una carpeta de la app (`adjuntos_abiertos`, se vacía sola a los 2 días) y lo abre con el programa que uses normalmente (PDF, Word, Excel, fotos…).
+- **Guardar:** te pregunta dónde guardarlo.
+
+Detalles:
+- Los archivos **no se descargan al revisar el correo**: solo se guarda su nombre y tamaño. Se descargan al pulsar *Abrir* o *Guardar*, así tus datos no crecen.
+- Los correos recibidos antes de la 1.4.2 consultan sus adjuntos a Gmail/Outlook la primera vez que los abres (verás "Buscando adjuntos…").
+- **Seguridad:** los tipos de archivo que pueden ejecutar programas (`.exe`, `.bat`, `.js`, `.vbs`, `.msi`, `.lnk`, `.iso`, documentos con macros como `.xlsm`…) se marcan con ⚠ y **no se abren desde la app**; solo puedes guardarlos tras un aviso. Desconfía de nombres como `Factura.pdf.exe`.
+- Si archivaste un correo de Gmail, la app lo busca en "Todos". En Outlook, si lo moviste a otra carpeta, ábrelo desde Outlook.
+- Los nombres de los adjuntos también se usan en la búsqueda de la Bandeja y se le indican a la IA (no su contenido), lo que ayuda a detectar facturas o tareas.
 
 ---
 

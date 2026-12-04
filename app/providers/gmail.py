@@ -14,8 +14,8 @@ from email.utils import formataddr, make_msgid
 
 from pathlib import Path
 
-from .base import (LABEL_NAMES, ProviderError, check_attachments, decode_mime, gmail_label, guess_mime, iso_date,
-                   message_body, split_addresses)
+from .base import (LABEL_NAMES, ProviderError, attachment_content, check_attachments, decode_mime, gmail_label,
+                   guess_mime, iso_date, message_attachments, message_body, split_addresses)
 
 IMAP_HOST, IMAP_PORT = "imap.gmail.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
@@ -85,9 +85,51 @@ class GmailProvider:
                     "subject": decode_mime(msg.get("Subject")) or "(sin asunto)",
                     "date": iso_date(msg.get("Date")),
                     "body": message_body(msg),
+                    "message_id": (msg.get("Message-ID") or "").strip(),
+                    "attachments": message_attachments(msg),
                 })
             new_last = max(uids) if uids else last_uid
             return out, new_last, current_validity
+
+    # ---------- adjuntos ----------
+    def _fetch_message(self, uid: str, expected_validity: str | None, message_id: str = ""):
+        """Trae el correo completo. Si ya no está en Recibidos (archivado), lo busca en "Todos" por su Message-ID."""
+        with self._imap() as conn:
+            conn.select("INBOX", readonly=True)
+            _, resp = conn.response("UIDVALIDITY")
+            validity = (resp[0].decode() if isinstance(resp[0], bytes) else str(resp[0])) if resp and resp[0] else None
+            if not (expected_validity and validity and validity != expected_validity):
+                typ, data = conn.uid("fetch", str(uid), "(BODY.PEEK[])")
+                if typ == "OK" and data and isinstance(data[0], tuple):
+                    return email.message_from_bytes(data[0][1])
+            all_mail = self._all_mail_folder(conn) if message_id else None
+            if all_mail:
+                conn.select(f'"{all_mail}"', readonly=True)
+                typ, data = conn.uid("search", None, "HEADER", "Message-ID", f'"{message_id}"')
+                found = data[0].split() if typ == "OK" and data and data[0] else []
+                if found:
+                    typ, data = conn.uid("fetch", found[-1].decode(), "(BODY.PEEK[])")
+                    if typ == "OK" and data and isinstance(data[0], tuple):
+                        return email.message_from_bytes(data[0][1])
+        raise ProviderError("No se encontró el correo en Gmail (¿se borró o se movió?).")
+
+    @staticmethod
+    def _all_mail_folder(conn) -> str | None:
+        """Nombre de la carpeta "Todos" de Gmail (cambia según el idioma de la cuenta)."""
+        typ, data = conn.list()
+        for line in (data or []) if typ == "OK" else []:
+            text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+            if "\\All" in text:
+                name = text.rsplit(' "/" ', 1)[-1].strip()
+                return name.strip('"')
+        return None
+
+    def list_attachments(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> list[dict]:
+        return message_attachments(self._fetch_message(uid, expected_validity, message_id))
+
+    def download_attachment(self, uid: str, att_id: str, expected_validity: str | None = None,
+                            message_id: str = "") -> tuple[str, bytes]:
+        return attachment_content(self._fetch_message(uid, expected_validity, message_id), att_id)
 
     # ---------- acciones en la bandeja ----------
     def apply_actions(self, items: list[dict], expected_validity: str | None) -> dict[str, str]:

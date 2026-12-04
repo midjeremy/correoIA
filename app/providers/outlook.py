@@ -89,7 +89,7 @@ class OutlookProvider:
         params = {
             "$top": str(min(limit, 100)),
             "$orderby": "receivedDateTime desc",
-            "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview",
+            "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,hasAttachments",
         }
         if last_date:
             params["$filter"] = f"receivedDateTime gt {last_date}"
@@ -113,8 +113,42 @@ class OutlookProvider:
                 "subject": m.get("subject") or "(sin asunto)",
                 "date": _utc_to_local(received),
                 "body": body.strip()[:MAX_BODY_CHARS],
+                "attachments": self._safe_list_attachments(m["id"]) if m.get("hasAttachments") else [],
             })
         return out, newest
+
+    # ---------- adjuntos ----------
+    def _safe_list_attachments(self, mid: str):
+        try:
+            return self.list_attachments(mid)
+        except ProviderError:
+            return None  # se vuelve a intentar al abrir el correo
+
+    def list_attachments(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> list[dict]:
+        try:
+            r = self._request("GET", f"/me/messages/{uid}/attachments",
+                              params={"$select": "id,name,size,contentType,isInline"})
+        except ProviderError as e:
+            if "404" in str(e):
+                raise ProviderError("No se encontró el correo en Outlook (¿se movió a otra carpeta o se borró?).") from e
+            raise
+        out = []
+        for a in r.json().get("value", []):
+            if a.get("isInline") and str(a.get("contentType", "")).startswith("image/"):
+                continue  # imágenes incrustadas en el texto (logos, firmas)
+            out.append({"id": a["id"], "name": a.get("name") or "adjunto", "size": int(a.get("size") or 0),
+                        "mime": a.get("contentType") or "",
+                        "item": a.get("@odata.type", "").endswith("itemAttachment")})
+        return out
+
+    def download_attachment(self, uid: str, att_id: str, expected_validity: str | None = None,
+                            message_id: str = "") -> tuple[str, bytes]:
+        meta = self._request("GET", f"/me/messages/{uid}/attachments/{att_id}",
+                             params={"$select": "id,name"}).json()
+        if not meta.get("@odata.type", "").endswith("fileAttachment"):
+            raise ProviderError("Este adjunto es un elemento de Outlook (un correo o evento): ábrelo en Outlook.")
+        r = self._request("GET", f"/me/messages/{uid}/attachments/{att_id}/$value")
+        return meta.get("name") or "adjunto", r.content
 
     # ---------- acciones en la bandeja ----------
     def apply_actions(self, items: list[dict], expected_validity: str | None = None) -> dict[str, str]:

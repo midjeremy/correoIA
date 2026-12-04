@@ -116,8 +116,10 @@ def _clean(text: str) -> str:
 def _email_block(e: dict, idx, body_chars: int) -> str:
     body = _clean(e.get("body", ""))
     note = "" if len(body) <= body_chars else "\n[...cuerpo recortado...]"
+    names = [_clean(a.get("name", ""))[:80] for a in (e.get("attachments") or [])[:10]]
+    atts = f'Adjuntos: {", ".join(names)}\n' if names else ""
     return (f'<correo id="{idx}">\nDe: {_clean(e.get("from", ""))}\nAsunto: {_clean(e.get("subject", ""))}\n'
-            f'Fecha: {e.get("date", "")}\n\n{body[:body_chars]}{note}\n</correo>')
+            f'Fecha: {e.get("date", "")}\n{atts}\n{body[:body_chars]}{note}\n</correo>')
 
 
 def clean_tasks(raw) -> list[dict]:

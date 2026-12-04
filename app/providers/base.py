@@ -51,6 +51,70 @@ def guess_mime(path) -> tuple[str, str]:
     return main, sub
 
 
+# ---------------------------------------------------------------- adjuntos recibidos
+# Extensiones que pueden ejecutar código al abrirlas: solo se permiten guardar, con aviso
+DANGEROUS_EXTENSIONS = {
+    ".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".msi", ".msp", ".ps1", ".psm1", ".vbs", ".vbe", ".js",
+    ".jse", ".wsf", ".wsh", ".hta", ".jar", ".lnk", ".reg", ".cpl", ".dll", ".iso", ".img", ".vhd", ".vhdx",
+    ".appx", ".msix", ".chm", ".scf", ".url", ".docm", ".xlsm", ".pptm",
+}
+
+
+def is_dangerous(name: str) -> bool:
+    from pathlib import Path
+
+    return Path(name or "").suffix.lower() in DANGEROUS_EXTENSIONS
+
+
+def safe_filename(name: str, fallback: str = "adjunto") -> str:
+    """Nombre de archivo válido en Windows y sin rutas (evita escribir fuera de la carpeta elegida)."""
+    name = (name or "").replace("\\", "/").split("/")[-1]
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).strip(" .")
+    if not name:
+        name = fallback
+    stem = name.split(".")[0].upper()
+    if stem in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
+        name = "_" + name
+    return name[:150]
+
+
+def _attachment_parts(msg: Message) -> list[tuple[str, Message]]:
+    """[(id, parte)] de los adjuntos. El id es la posición de la parte en el mensaje (estable)."""
+    out = []
+    for i, part in enumerate(msg.walk()):
+        if part.get_content_maintype() == "multipart":
+            continue
+        disp = str(part.get("Content-Disposition", "")).lower()
+        filename = part.get_filename()
+        if "attachment" in disp:
+            out.append((str(i), part))
+        elif filename:
+            # Imágenes incrustadas en el texto (logos, firmas) no se listan como adjuntos
+            if part.get_content_maintype() == "image" and part.get("Content-ID") and "inline" in disp:
+                continue
+            if part.get_content_type() in ("text/plain", "text/html") and not disp:
+                continue
+            out.append((str(i), part))
+    return out
+
+
+def message_attachments(msg: Message) -> list[dict]:
+    """Datos de los adjuntos (sin el contenido) para mostrarlos en la bandeja."""
+    out = []
+    for att_id, part in _attachment_parts(msg):
+        payload = part.get_payload(decode=True) or b""
+        out.append({"id": att_id, "name": decode_mime(part.get_filename()) or f"adjunto-{att_id}",
+                    "size": len(payload), "mime": part.get_content_type()})
+    return out
+
+
+def attachment_content(msg: Message, att_id: str) -> tuple[str, bytes]:
+    for pid, part in _attachment_parts(msg):
+        if pid == str(att_id):
+            return decode_mime(part.get_filename()) or f"adjunto-{pid}", part.get_payload(decode=True) or b""
+    raise ProviderError("El adjunto ya no está en el correo.")
+
+
 def gmail_label(category: str) -> str:
     return GMAIL_LABEL_PREFIX + LABEL_NAMES[category]
 

@@ -5,6 +5,15 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.4.2] - 2026-12-04
+### Novedades
+- **Ver los adjuntos de los correos recibidos** en la Bandeja: los correos con archivos llevan un 📎 en el asunto, y en el detalle aparece cada adjunto con su tamaño y los botones **Abrir** y **Guardar**.
+  - Solo se descargan cuando los abres o guardas (al revisar el correo se guarda solo el nombre y el tamaño).
+  - Funciona también con los correos que ya tenías: la primera vez que abres uno se consultan sus adjuntos a Gmail/Outlook.
+  - En Gmail encuentra también los correos que archivaste.
+  - Los archivos que pueden ejecutar programas (`.exe`, `.bat`, `.js`, `.msi`, documentos con macros…) se marcan con ⚠ y no se abren desde la app; solo se pueden guardar tras un aviso.
+  - La búsqueda de la Bandeja también encuentra correos por el nombre de sus adjuntos, y la IA ve esos nombres (no su contenido) al resumir y detectar tareas.
+
 ## [1.4.1] - 2026-12-04
 ### Correcciones
 - **Al actualizar desde la app aparecía el error** *"'UpdateDialog' object has no attribute 'info'"* justo después de instalar. La versión nueva sí quedaba instalada, pero la app no se reiniciaba sola.

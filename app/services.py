@@ -19,7 +19,8 @@ from . import pricing
 from . import mailmerge
 from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
-from .providers.base import ProviderError, split_addresses
+from . import paths
+from .providers.base import ProviderError, is_dangerous, safe_filename, split_addresses
 from .providers.gmail import GmailProvider
 from .providers.outlook import OutlookProvider
 
@@ -88,6 +89,7 @@ class MailService:
         self._last_auto_check = 0.0
         self._campaign_threads: dict[str, threading.Thread] = {}
         self._campaign_stop: dict[str, threading.Event] = {}
+        self._cleanup_opened_attachments()
         # Envíos masivos que quedaron a medias (la app se cerró): quedan en pausa para reanudarlos a mano
         for c in self.db.campaigns():
             if c.get("status") == "running":
@@ -585,6 +587,67 @@ class MailService:
                 on_cache_change=lambda data: self.env.set(key, data),
             )
         raise ProviderError(f"Tipo de cuenta desconocido: {account['type']}")
+
+    # ------------------------------------------------------------ adjuntos recibidos
+    OPENED_DIR = "adjuntos_abiertos"
+
+    def _email_provider(self, key: str):
+        e = next((x for x in self.db.emails() if x["key"] == key), None)
+        if not e:
+            raise ProviderError("El correo ya no está guardado en CorreoIA.")
+        account = self.db.get_account(e["account_id"])
+        if not account:
+            raise ProviderError("La cuenta de este correo ya no está en CorreoIA.")
+        validity = self.db.sync_state(account["id"]).get("uidvalidity") if account["type"] == "gmail" else None
+        return e, self.provider(account), validity
+
+    def email_attachments(self, key: str, refresh: bool = False) -> list[dict]:
+        """Adjuntos de un correo. Los correos recibidos antes de la 1.4.2 no los tienen guardados:
+        se consultan una vez al proveedor y se guardan."""
+        e = next((x for x in self.db.emails() if x["key"] == key), None)
+        if e and isinstance(e.get("attachments"), list) and not refresh:
+            return e["attachments"]
+        e, prov, validity = self._email_provider(key)
+        atts = prov.list_attachments(e["uid"], validity, e.get("message_id", ""))
+        self.db.update_email(key, attachments=atts)
+        return atts
+
+    def download_attachment(self, key: str, att: dict) -> tuple[str, bytes]:
+        e, prov, validity = self._email_provider(key)
+        name, data = prov.download_attachment(e["uid"], att["id"], validity, e.get("message_id", ""))
+        return safe_filename(att.get("name") or name), data
+
+    def save_attachment(self, key: str, att: dict, dest: str) -> str:
+        _name, data = self.download_attachment(key, att)
+        Path(dest).write_bytes(data)
+        return dest
+
+    def open_attachment(self, key: str, att: dict) -> str:
+        """Descarga el adjunto a una carpeta propia de la app y devuelve la ruta para abrirlo."""
+        import uuid
+
+        if is_dangerous(att.get("name", "")):
+            raise ProviderError("Por seguridad, este tipo de archivo no se abre desde CorreoIA. Usa «Guardar».")
+        name, data = self.download_attachment(key, att)
+        folder = paths.data_dir() / self.OPENED_DIR / uuid.uuid4().hex[:10]
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_bytes(data)
+        return str(path)
+
+    def _cleanup_opened_attachments(self, max_age_hours: int = 48) -> None:
+        import shutil
+
+        root = paths.data_dir() / self.OPENED_DIR
+        if not root.is_dir():
+            return
+        limit = time.time() - max_age_hours * 3600
+        for d in root.iterdir():
+            try:
+                if d.stat().st_mtime < limit:
+                    shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink()
+            except OSError:
+                pass
 
     # ------------------------------------------------------------ cuentas
     def add_gmail(self, email: str, app_password: str, name: str = "") -> dict:
