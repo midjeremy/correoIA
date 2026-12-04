@@ -20,6 +20,7 @@ from . import mailmerge
 from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
 from . import paths
+from . import phishing
 from .providers.base import ProviderError, is_dangerous, safe_filename, split_addresses
 from .providers.gmail import GmailProvider
 from .providers.outlook import OutlookProvider
@@ -75,6 +76,21 @@ def first_future_run(send_at: datetime, repeat: str, now: datetime | None = None
     while nxt is not None and nxt <= now:
         nxt = next_run(nxt, repeat, anchor_day)
     return nxt
+
+
+EXTRA_FIELDS = ("tasks", "expense", "shipment", "ai_risk", "ai_risk_reason")
+EXPENSE_WORDS = ("factura", "boleta", "pago", "pagar", "cobro", "cuenta", "compra", "pedido", "orden", "recibo",
+                 "comprobante", "suscripción", "suscripcion", "renovación", "vence", "monto", "total", "despacho",
+                 "envío", "envio", "seguimiento", "tracking", "invoice", "receipt", "order", "shipped", "delivery")
+
+
+def mailto_parts(mailto: str) -> tuple[str, str, str]:
+    """'mailto:baja@x.com?subject=unsubscribe' -> (dirección, asunto, cuerpo)."""
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    u = urlparse(mailto)
+    q = parse_qs(u.query)
+    return unquote(u.path), (q.get("subject") or ["unsubscribe"])[0], (q.get("body") or ["unsubscribe"])[0]
 
 
 class MailService:
@@ -577,7 +593,8 @@ class MailService:
             pwd = self.env.get(se.gmail_password_key(account["id"]))
             if not pwd:
                 raise ProviderError(f"Falta la contraseña de aplicación de {account['email']}.")
-            return GmailProvider(account["email"], pwd, account.get("name", ""))
+            return GmailProvider(account["email"], pwd, account.get("name", ""),
+                                 read_pdfs=bool(self.db.settings.get("read_pdfs", True)))
         if account["type"] == "outlook":
             key = se.outlook_cache_key(account["id"])
             return OutlookProvider(
@@ -585,6 +602,7 @@ class MailService:
                 self.env.get(se.OUTLOOK_CLIENT_ID) or "",
                 self.env.get(key),
                 on_cache_change=lambda data: self.env.set(key, data),
+                read_pdfs=bool(self.db.settings.get("read_pdfs", True)),
             )
         raise ProviderError(f"Tipo de cuenta desconocido: {account['type']}")
 
@@ -649,6 +667,251 @@ class MailService:
             except OSError:
                 pass
 
+    # ------------------------------------------------------------ estafas (phishing)
+    def _prepare_new_email(self, e: dict, trusted: set[str]) -> None:
+        """Al recibir: revisión de estafas sin IA (necesita los enlaces, que no se guardan)."""
+        if self.db.settings.get("detect_scams", True):
+            e["risk_h"] = phishing.analyze(e, trusted)
+            e["risk"] = {"level": e["risk_h"]["level"], "reasons": e["risk_h"]["reasons"]}
+        e.pop("links", None)
+
+    def backfill_risk(self) -> int:
+        """Correos anteriores a la 1.5.0: revisión de estafas sin IA con lo que se tiene guardado."""
+        if not self.db.settings.get("detect_scams", True):
+            return 0
+        trusted = self.db.trusted_senders()
+        updates = {}
+        for e in self.db.emails():
+            if "risk" not in e:
+                r = phishing.analyze(e, trusted)
+                updates[e["key"]] = {"risk": {"level": r["level"], "reasons": r["reasons"]}}
+        if updates:
+            self.db.update_emails_bulk(updates)
+        return len(updates)
+
+    def mark_not_scam(self, key: str, trust_sender: bool = True) -> None:
+        e = self._email(key)
+        self.db.update_email(key, risk={"level": "", "reasons": [], "dismissed": True})
+        if trust_sender and e:
+            self.db.add_trusted_sender(sender_address(e.get("from", "")))
+
+    def _email(self, key: str) -> dict | None:
+        return next((x for x in self.db.emails() if x["key"] == key), None)
+
+    # ------------------------------------------------------------ PDF y datos extra de correos anteriores
+    def read_email_details(self, key: str) -> dict:
+        """Trae del proveedor los datos que la 1.5.0 guarda al recibir (texto de PDF, cabeceras,
+        enlaces) para un correo anterior. Devuelve {pdfs: n}."""
+        from .providers.base import append_pdf_texts
+
+        e, prov, validity = self._email_provider(key)
+        d = prov.message_details(e["uid"], validity, e.get("message_id", ""))
+        pdfs = d.pop("pdf_texts", [])
+        fields = {k: v for k, v in d.items() if k != "links" and v not in (None, "")}
+        if self.db.settings.get("detect_scams", True) and not (e.get("risk") or {}).get("dismissed"):
+            heur = phishing.analyze({**e, **d}, self.db.trusted_senders())
+            fields["risk_h"] = heur
+            fields["risk"] = {"level": heur["level"], "reasons": heur["reasons"]}
+        fields["details_v"] = 1
+        self.db.update_email(key, **fields)
+        if pdfs:
+            self.db.set_body(key, append_pdf_texts(e.get("body", ""), pdfs))
+        return {"pdfs": len(pdfs)}
+
+    def read_pdfs_and_reanalyze(self, key: str) -> dict:
+        info = self.read_email_details(key)
+        if info["pdfs"]:
+            self.reanalyze([key])
+        return info
+
+    # ------------------------------------------------------------ gastos y envíos
+    def expense_candidates(self, days: int = 120) -> list[str]:
+        """Correos de los últimos `days` días, analizados antes de la 1.5.0, que podrían ser gastos o envíos."""
+        since = (datetime.now() - timedelta(days=days)).isoformat()
+        out = []
+        for e in self.db.emails():
+            if e.get("extras_v") or (e.get("date") or "") < since or e.get("category") == "no_importante":
+                continue
+            text = f'{e.get("subject", "")} {e.get("body", "")[:1500]} ' \
+                   f'{" ".join(a.get("name", "") for a in e.get("attachments") or [])}'.lower()
+            if any(w in text for w in EXPENSE_WORDS):
+                out.append(e["key"])
+        return out
+
+    @staticmethod
+    def expense_totals(expenses: list[dict]) -> dict[str, float]:
+        totals: dict[str, float] = {}
+        for x in expenses:
+            totals[x.get("currency") or "CLP"] = totals.get(x.get("currency") or "CLP", 0.0) + float(x.get("amount") or 0)
+        return totals
+
+    def export_expenses(self, path: str, expenses: list[dict]) -> str:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Gastos"
+        ws.append(["Fecha", "Empresa", "Tipo", "Monto", "Moneda", "Estado", "Correo"])
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for x in expenses:
+            ws.append([x.get("date", ""), x.get("company", ""), x.get("kind", ""), float(x.get("amount") or 0),
+                       x.get("currency", ""), "Pagado" if x.get("status") == "pagado" else "Por pagar",
+                       x.get("email_subject", "")])
+        ws.append([])
+        for cur, total in self.expense_totals(expenses).items():
+            ws.append(["", "TOTAL", "", total, cur])
+            ws.cell(ws.max_row, 2).font = Font(bold=True)
+        for col, width in zip("ABCDEFG", (12, 30, 12, 14, 8, 12, 50)):
+            ws.column_dimensions[col].width = width
+        wb.save(path)
+        return path
+
+    # ------------------------------------------------------------ limpieza de suscripciones
+    def sender_stats(self, min_count: int = 2) -> list[dict]:
+        """Remitentes ordenados por cuántos correos te envían, con datos para decidir si limpiarlos."""
+        groups: dict[str, dict] = {}
+        month_ago = (datetime.now() - timedelta(days=30)).isoformat()
+        for e in self.db.emails():
+            addr = sender_address(e.get("from", ""))
+            if not addr:
+                continue
+            g = groups.setdefault(addr, {"sender": addr, "name": e.get("from", ""), "count": 0, "last_month": 0,
+                                         "unimportant": 0, "important": 0, "last": "", "keys": [],
+                                         "unsubscribe": None, "risky": False, "archived": 0})
+            g["count"] += 1
+            g["keys"].append(e["key"])
+            g["last_month"] += (e.get("date") or "") >= month_ago
+            g["unimportant"] += e.get("category") == "no_importante"
+            g["important"] += e.get("category") == "importante"
+            g["archived"] += bool((e.get("box_state") or {}).get("archived"))
+            g["risky"] |= (e.get("risk") or {}).get("level") == "alto"
+            if (e.get("date") or "") > g["last"]:
+                g["last"] = e.get("date") or ""
+                g["name"] = e.get("from", "")
+            if e.get("list_unsubscribe") and not g["unsubscribe"]:
+                g["unsubscribe"] = e["list_unsubscribe"]
+        unsub = self.db.unsubscribed()
+        out = []
+        for g in groups.values():
+            if g["count"] < min_count:
+                continue
+            g["unsubscribed"] = unsub.get(g["sender"], "")
+            g["newsletter"] = bool(g["unsubscribe"]) or g["unimportant"] >= g["count"] / 2
+            out.append(g)
+        out.sort(key=lambda g: (not g["newsletter"], -g["count"]))
+        return out
+
+    def unsubscribe(self, sender: str, confirm_mailto: bool = True) -> dict:
+        """Darse de baja de un remitente. Devuelve {action: done | open | sent | none | risky, url?, detail}."""
+        import requests
+
+        emails = sorted((e for e in self.db.emails() if sender_address(e.get("from", "")) == sender),
+                        key=lambda e: e.get("date") or "", reverse=True)
+        if not emails:
+            return {"action": "none", "detail": "No hay correos de ese remitente."}
+        if any((e.get("risk") or {}).get("level") == "alto" for e in emails):
+            return {"action": "risky", "detail": "Este remitente parece una estafa: darse de baja le confirmaría que tu "
+                                                 "dirección existe. Mejor archívalo o márcalo como No importante."}
+        info = next((e["list_unsubscribe"] for e in emails if e.get("list_unsubscribe")), None)
+        if info is None:
+            e = emails[0]
+            try:
+                _e, prov, validity = self._email_provider(e["key"])
+                info = prov.unsubscribe_info(e["uid"], validity, e.get("message_id", ""))
+            except ProviderError:
+                info = None
+            if info:
+                self.db.update_email(e["key"], list_unsubscribe=info)
+        if not info:
+            return {"action": "none", "detail": "Este remitente no ofrece una forma automática de darse de baja. "
+                                                "Busca el enlace «darse de baja» al final de uno de sus correos."}
+        if info.get("one_click") and info.get("url"):
+            try:
+                r = requests.post(info["url"], data={"List-Unsubscribe": "One-Click"}, timeout=20)
+                if r.status_code < 400:
+                    self.db.mark_unsubscribed(sender)
+                    return {"action": "done", "detail": "Listo: te diste de baja. Pueden pasar unos días hasta que "
+                                                        "dejen de llegar."}
+            except requests.RequestException:
+                pass
+        if info.get("url"):
+            self.db.mark_unsubscribed(sender)
+            return {"action": "open", "url": info["url"],
+                    "detail": "Se abrirá la página del remitente para que confirmes la baja."}
+        if info.get("mailto"):
+            to, subject, body = mailto_parts(info["mailto"])
+            if not confirm_mailto:
+                return {"action": "mailto", "to": to, "detail": f"Se enviará un correo de baja a {to}."}
+            account_id = emails[0]["account_id"]
+            ok, errors = self.send(account_id, to, subject, body, source="baja")
+            if ok:
+                self.db.mark_unsubscribed(sender)
+                return {"action": "sent", "detail": f"Se envió la solicitud de baja a {to}."}
+            raise ProviderError(errors[0] if errors else "No se pudo enviar la solicitud de baja.")
+        return {"action": "none", "detail": "No se encontró una forma de darse de baja."}
+
+    def keys_from_sender(self, sender: str) -> list[str]:
+        return [e["key"] for e in self.db.emails() if sender_address(e.get("from", "")) == sender]
+
+    # ------------------------------------------------------------ posponer correos
+    def snooze(self, key: str, until: datetime | None) -> None:
+        if until is None:
+            self.db.update_email(key, snoozed_until="", resurfaced="")
+        else:
+            self.db.update_email(key, snoozed_until=until.replace(second=0, microsecond=0).isoformat(), resurfaced="")
+
+    def check_snoozed(self, now: datetime | None = None) -> list[dict]:
+        now_s = (now or datetime.now()).replace(microsecond=0).isoformat()
+        due = [e for e in self.db.emails() if e.get("snoozed_until") and e["snoozed_until"] <= now_s]
+        if due:
+            self.db.update_emails_bulk({e["key"]: {"snoozed_until": "", "resurfaced": now_s} for e in due})
+            self.emit("snoozed_due", [{"key": e["key"], "subject": e.get("subject", ""), "from": e.get("from", "")}
+                                      for e in due])
+        return due
+
+    # ------------------------------------------------------------ correos sin respuesta
+    def _create_followup(self, account_id: str, to: list[str], subject: str, days: int, message_id: str = "") -> dict:
+        now = datetime.now().replace(microsecond=0)
+        return self.db.add_followup(account_id=account_id, to=[t.lower() for t in to], subject=subject,
+                                    message_id=message_id or "", sent_at=now.isoformat(),
+                                    due=(now + timedelta(days=days)).isoformat(), days=days)
+
+    def check_replies(self) -> int:
+        """Marca como respondidos los seguimientos que ya tienen respuesta en la bandeja."""
+        from .providers.base import normalize_subject
+
+        pending = self.db.followups("pending")
+        if not pending:
+            return 0
+        emails = self.db.emails()
+        found = 0
+        for f in pending:
+            subj = normalize_subject(f["subject"])
+            for e in emails:
+                if (e.get("date") or "") < f["sent_at"][:16] or e["account_id"] != f["account_id"]:
+                    continue
+                by_header = f.get("message_id") and f["message_id"] in f'{e.get("in_reply_to", "")} {e.get("references", "")}'
+                by_person = sender_address(e.get("from", "")) in f["to"] and (
+                    normalize_subject(e.get("subject", "")) == subj or not subj)
+                if by_header or by_person:
+                    self.db.update_followup(f["id"], status="replied", replied_key=e["key"],
+                                            replied_at=e.get("date", ""))
+                    found += 1
+                    break
+        return found
+
+    def check_followups_due(self, now: datetime | None = None) -> list[dict]:
+        now = now or datetime.now()
+        today = now.date().isoformat()
+        due = [f for f in self.db.followups("pending") if f["due"] <= now.isoformat() and f.get("notified") != today]
+        for f in due:
+            self.db.update_followup(f["id"], notified=today)
+        if due:
+            self.emit("followups_due", due)
+        return due
+
     # ------------------------------------------------------------ cuentas
     def add_gmail(self, email: str, app_password: str, name: str = "") -> dict:
         if self.db.find_account("gmail", email):
@@ -689,8 +952,10 @@ class MailService:
         else:
             emails, last = prov.fetch(state.get("last_date"), limit)
             new_state = {"last_date": last}
+        trusted = self.db.trusted_senders()
         for e in emails:
             e["account_id"] = account["id"]
+            self._prepare_new_email(e, trusted)
         added = self.db.add_emails(emails)
         # El estado se guarda después de los correos: si algo falla antes, la próxima revisión los vuelve a traer
         self.db.set_sync_state(account["id"], last_sync=now_iso(), **new_state)
@@ -716,10 +981,15 @@ class MailService:
             if analyze is None:
                 analyze = self.db.settings.get("auto_analyze", True)
             analyzed = self.analyze_pending() if analyze else 0
+            try:
+                self.check_replies()
+            except Exception:  # noqa: BLE001 - nunca debe impedir la revisión
+                traceback.print_exc()
             important = [e for e in self.db.emails(category="importante") if e["key"] not in before]
             result = {"new": total, "analyzed": analyzed, "errors": errors,
                       "important": [{"key": e["key"], "subject": e["subject"], "from": e["from"],
-                                     "summary": e.get("summary", "")} for e in important]}
+                                     "summary": e.get("summary", ""), "risk": (e.get("risk") or {}).get("level", "")}
+                                    for e in important]}
             self.emit("synced", result)
             return result
         finally:
@@ -749,8 +1019,8 @@ class MailService:
                 part = pending[i:i + chunk]
                 results.update(analyzer.analyze(part))
                 part_keys = {e["key"] for e in part}
-                # Guardado parcial (sin las tareas: esas van a la lista de tareas al final)
-                self.db.update_emails_bulk({k: {f: x for f, x in v.items() if f != "tasks"}
+                # Guardado parcial (sin tareas, gastos ni envíos: esos van a sus listas al final)
+                self.db.update_emails_bulk({k: {f: x for f, x in v.items() if f not in EXTRA_FIELDS}
                                             for k, v in results.items() if k in part_keys})
                 self.emit("status", f"Analizando correos ({analyzer.label})… {min(i + chunk, len(pending))}/{len(pending)}")
                 if analyzer.provider == "claude":
@@ -762,13 +1032,40 @@ class MailService:
         rest = [e for e in pending if e["key"] not in results]
         if rest:
             results.update(Analyzer("rules").analyze(rest))
-        # Las tareas detectadas van a la lista de tareas (no se guardan dentro del correo)
-        found_tasks = {k: r.pop("tasks", None) for k, r in results.items()}
-        self.db.update_emails_bulk(results)
+        # Tareas, gastos y envíos van a sus propias listas (no se guardan dentro del correo)
+        extras = {k: {f: r.pop(f) for f in EXTRA_FIELDS if f in r} for k, r in results.items()}
         by_key = {e["key"]: e for e in pending}
-        for k, tasks in found_tasks.items():
-            if tasks is not None and k in by_key:
-                self.db.set_email_tasks(by_key[k], tasks)
+        detect = self.db.settings.get("detect_scams", True)
+        trusted = self.db.trusted_senders()
+        for k, r in results.items():
+            e = by_key.get(k)
+            if not e:
+                continue
+            if e.get("manual_category"):
+                r.update(category=e["manual_category"], reason="Asignado manualmente", manual_category="")
+            x = extras.get(k, {})
+            if (e.get("risk") or {}).get("dismissed"):
+                pass
+            elif detect:
+                heur = e.get("risk_h") or phishing.analyze(e, trusted)
+                r["risk"] = phishing.combine(heur, x.get("ai_risk", ""), x.get("ai_risk_reason", ""))
+            else:
+                r["risk"] = {"level": "", "reasons": []}
+            if "expense" in x:
+                r["extras_v"] = 1  # analizado con gastos y envíos (1.5.0)
+        self.db.update_emails_bulk(results)
+        for k, x in extras.items():
+            e = by_key.get(k)
+            if not e:
+                continue
+            if x.get("tasks") is not None:
+                self.db.set_email_tasks(e, x["tasks"])
+            if "expense" in x:
+                self.db.set_email_expense(e, x["expense"])
+            if x.get("shipment"):
+                ship, changed = self.db.upsert_shipment(e, x["shipment"])
+                if changed and ship.get("status") in ("en_reparto", "entregado", "problema"):
+                    self.emit("shipment", ship)
         try:
             self._auto_box_actions(list(results))
         except Exception as ex:  # noqa: BLE001 - nunca debe impedir el análisis
@@ -776,12 +1073,17 @@ class MailService:
         return len(results)
 
     def reanalyze(self, keys: list[str]) -> int:
-        self.db.update_emails_bulk({k: {"category": None} for k in keys})
+        # Las categorías que pusiste a mano se conservan (solo se actualizan resumen, tareas, gastos…)
+        wanted = set(keys)
+        manual = {e["key"]: e.get("category") for e in self.db.emails()
+                  if e["key"] in wanted and e.get("manual") and e.get("category")}
+        self.db.update_emails_bulk({k: {"category": None, "manual_category": manual.get(k, "")} for k in keys})
         return self.analyze_pending()
 
     # ------------------------------------------------------------ enviar
     def send(self, account_id: str, to: str, subject: str, body: str, cc: str = "",
-             separate: bool = False, source: str = "manual", attachments: list | None = None) -> tuple[int, list[str]]:
+             separate: bool = False, source: str = "manual", attachments: list | None = None,
+             followup_days: int = 0) -> tuple[int, list[str]]:
         """Envía un correo. Con separate=True envía uno por destinatario (sin exponer a los demás)."""
         account = self.db.get_account(account_id)
         if not account:
@@ -797,10 +1099,13 @@ class MailService:
             to_str = ", ".join(group)
             try:
                 if attachments:
-                    prov.send(to_str, subject, body, cc=cc, attachments=list(attachments))
+                    message_id = prov.send(to_str, subject, body, cc=cc, attachments=list(attachments))
                 else:
-                    prov.send(to_str, subject, body, cc=cc)
+                    message_id = prov.send(to_str, subject, body, cc=cc)
                 ok += 1
+                if followup_days:
+                    self._create_followup(account_id, group, subject, int(followup_days),
+                                          message_id if isinstance(message_id, str) else "")
                 self.db.log_sent(account_id, to_str, subject, True, source=source)
             except Exception as e:  # noqa: BLE001 - cualquier fallo se registra y se sigue con el resto
                 errors.append(f"{to_str}: {e}")
@@ -838,6 +1143,10 @@ class MailService:
 
     def _loop(self) -> None:
         self._last_auto_check = time.time()
+        try:
+            self.backfill_risk()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         while not self._stop.is_set():
             try:
                 self._run_due_jobs()
@@ -849,6 +1158,8 @@ class MailService:
                     self.sync_all()  # traer lo último antes de resumir
                     self.generate_digest()
                 self.check_task_reminders()
+                self.check_snoozed()
+                self.check_followups_due()
             except Exception:  # noqa: BLE001 - el hilo nunca debe morir
                 traceback.print_exc()
             self._stop.wait(20)
@@ -868,7 +1179,8 @@ class MailService:
             try:
                 ok, errors = self.send(job["account_id"], job["to"], job["subject"], job["body"],
                                        cc=job.get("cc", ""), separate=job.get("separate", False),
-                                       source="programado", attachments=job.get("attachments") or None)
+                                       source="programado", attachments=job.get("attachments") or None,
+                                       followup_days=int(job.get("followup_days") or 0))
             except Exception as e:  # noqa: BLE001 - sin esto el trabajo se reintentaría cada 20 s sin fin
                 errors = [str(e)]
                 self.db.log_sent(job["account_id"], job["to"], job["subject"], False, str(e), source="programado")

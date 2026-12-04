@@ -5,6 +5,26 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.5.0] - 2026-12-04
+### Novedades
+- **Gastos y facturas** (nueva sección *💳 Gastos y envíos*): la IA anota empresa, monto, moneda, fecha y si está por pagar o pagado en cada factura, boleta, cobro o compra. Total por mes, lo por pagar, gráfico por empresa, edición a mano y **exportación a Excel**. El botón *Buscar en correos anteriores* revisa los últimos 4 meses, con el costo estimado antes de empezar.
+- **Lectura de PDF adjuntos**: el texto de las facturas y boletas en PDF se usa para el resumen, los montos y las tareas (también en correos anteriores con *✦ Leer*).
+- **Seguimiento de envíos**: tus compras con tienda, transporte, número de seguimiento y estado, que se actualiza con cada aviso. Te avisa cuando va en reparto, se entregó o tiene un problema. Botón *Rastrear*.
+- **Detector de estafas**: marca con ⚠ los correos que suplantan bancos o tiendas, con enlaces engañosos, adjuntos disfrazados o fallos de verificación del remitente, y explica por qué. Funciona sin IA y la IA suma su opinión. Botón *No es estafa*.
+- **Limpieza de suscripciones** (nueva sección *🧹 Limpieza*): quién te escribe más; darte de baja (automática cuando el remitente lo permite), archivar todos sus correos o mandarlos siempre a "No importante".
+- **Posponer correos**: vuelven a la bandeja a la hora que elijas, con aviso. Filtro *⏰ Pospuestos*.
+- **Conversaciones agrupadas** en la Bandeja (se puede desactivar).
+- **Aviso de correos sin respuesta**: al enviar, "avisarme si no responden en N días". Lista en *Tareas → Esperando respuesta*, con un botón para escribir el recordatorio.
+
+### Mejoras
+- Re-analizar conserva las categorías que pusiste a mano.
+- Los botones del detalle del correo ya no se superponen, y Redactar aprovecha mejor el espacio.
+
+### Notas
+- El análisis con Claude pide algo más por correo (gastos, envíos y riesgo): con Haiku, el costo estimado pasa de unos $0.15 a unos $0.21 dólares cada 1000 correos. Sigue apareciendo en *Uso de IA*.
+- Los correos que ya tenías no tienen gastos ni envíos detectados hasta que los revises con *Buscar en correos anteriores*; la revisión de estafas sin IA se aplica sola a todos al abrir esta versión.
+- 25 pruebas nuevas (182 en total).
+
 ## [1.4.2] - 2026-12-04
 ### Novedades
 - **Ver los adjuntos de los correos recibidos** en la Bandeja: los correos con archivos llevan un 📎 en el asunto, y en el detalle aparece cada adjunto con su tamaño y los botones **Abrir** y **Guardar**.

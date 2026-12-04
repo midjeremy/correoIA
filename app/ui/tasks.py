@@ -12,7 +12,8 @@ from .common import Toast, make_tree
 MUTED = ("gray35", "gray65")
 KIND_LABELS = {"pago": "💳 Pago", "reunion": "📅 Reunión", "responder": "↩ Responder", "entrega": "📦 Entrega",
                "otro": "• Otro"}
-FILTERS = {"Pendientes": "pending", "Hechas": "done", "Todas": None}
+WAITING = "⏳ Esperando respuesta"
+FILTERS = {"Pendientes": "pending", "Hechas": "done", "Todas": None, WAITING: "waiting"}
 
 
 def due_label(due: str, today: date | None = None) -> tuple[str, str]:
@@ -87,8 +88,66 @@ class TasksView(ctk.CTkFrame):
                       text_color=("gray10", "gray90"), command=self.change_due).pack(side="left", padx=6)
         ctk.CTkButton(btns, text="Eliminar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.remove).pack(side="right")
+        self.nudge_btn = ctk.CTkButton(btns, text="✉ Escribir recordatorio", width=10, fg_color="#7048e8",
+                                       hover_color="#5f3dc4", command=self.nudge)
+        self.headings = {c: self.tree.heading(c)["text"] for c in ("status", "due", "task", "kind", "source")}
+
+    def _waiting_mode(self) -> bool:
+        return self.filter_var.get() == WAITING
+
+    def _refresh_waiting(self) -> None:
+        from datetime import datetime
+
+        db = self.app.service.db
+        for c, title in zip(("status", "due", "task", "kind", "source"), ("", "Avisar", "Asunto", "Para", "Enviado")):
+            self.tree.heading(c, text=title)
+        items = db.followups()
+        pending = [f for f in items if f["status"] == "pending"]
+        now = datetime.now().isoformat()
+        late = sum(1 for f in pending if f["due"] <= now)
+        self.counter.configure(text=f"{len(pending)} esperando respuesta" + (f" · {late} sin respuesta a tiempo" if late else ""))
+        selected = set(self.tree.selection())
+        self.tree.delete(*self.tree.get_children())
+        for f in items:
+            if f["status"] == "replied":
+                label, tag = f"Respondió {f.get('replied_at', '')[8:10]}/{f.get('replied_at', '')[5:7]}", "done"
+            elif f["status"] == "done":
+                label, tag = "Cerrado", "done"
+            else:
+                label, tag = due_label(f["due"][:10])
+                if f["due"] <= now:
+                    label, tag = "Sin respuesta", "overdue"
+            sent = f.get("sent_at", "")
+            self.tree.insert("", "end", iid="f:" + f["id"], tags=(tag,), values=(
+                "✔" if f["status"] != "pending" else "⏳", label, f["subject"], ", ".join(f.get("to", []))[:60],
+                f"{sent[8:10]}/{sent[5:7]} {sent[11:16]}"))
+        keep = [x for x in selected if self.tree.exists(x)]
+        if keep:
+            self.tree.selection_set(keep)
+
+    def _followup(self, iid: str) -> dict | None:
+        return next((f for f in self.app.service.db.followups() if "f:" + f["id"] == iid), None)
+
+    def nudge(self) -> None:
+        sel = self._selected()
+        f = self._followup(sel[0]) if sel else None
+        if not f:
+            return
+        subject = f["subject"] if f["subject"].lower().startswith("re:") else "Re: " + f["subject"]
+        sent = f.get("sent_at", "")
+        body = (f"Hola:\n\nTe escribo para hacer seguimiento a mi correo del {sent[8:10]}/{sent[5:7]} sobre "
+                f"«{f['subject']}». ¿Pudiste revisarlo?\n\nQuedo atento(a). Saludos.")
+        self.app.show("compose")
+        self.app.views["compose"].prefill(f["account_id"], ", ".join(f.get("to", [])), subject, body)
 
     def refresh(self) -> None:
+        if self._waiting_mode():
+            self.nudge_btn.pack(side="right", padx=6)
+            self._refresh_waiting()
+            return
+        self.nudge_btn.pack_forget()
+        for c, title in self.headings.items():
+            self.tree.heading(c, text=title)
         db = self.app.service.db
         pending = db.tasks("pending")
         overdue = sum(1 for t in pending if t["due"] and t["due"] < date.today().isoformat())
@@ -138,7 +197,10 @@ class TasksView(ctk.CTkFrame):
 
     def set_status(self, status: str) -> None:
         for tid in self._selected():
-            self.app.service.db.update_task(tid, status=status)
+            if tid.startswith("f:"):
+                self.app.service.db.update_followup(tid[2:], status="done" if status == "done" else "pending")
+            else:
+                self.app.service.db.update_task(tid, status=status)
         self.refresh()
 
     def change_due(self) -> None:
@@ -154,12 +216,23 @@ class TasksView(ctk.CTkFrame):
             Toast(self.app, "Fecha no válida. Usa dd/mm/aaaa.", "error")
             return
         for tid in sel:
-            self.app.service.db.update_task(tid, due=due, edited=True, notified="")
+            if tid.startswith("f:"):
+                self.app.service.db.update_followup(tid[2:], due=(due or date.today().isoformat()) + "T09:00:00",
+                                                    notified="", status="pending")
+            else:
+                self.app.service.db.update_task(tid, due=due, edited=True, notified="")
         self.refresh()
 
     def open_email(self) -> None:
         sel = self._selected()
         if not sel:
+            return
+        if sel[0].startswith("f:"):
+            f = self._followup(sel[0])
+            if f and f.get("replied_key"):
+                self.app.open_email(f["replied_key"])
+            else:
+                Toast(self.app, "Todavía no hay respuesta a este correo.", "info")
             return
         task = next((t for t in self.app.service.db.tasks() if t["id"] == sel[0]), None)
         if task and task.get("email_key"):
@@ -171,5 +244,8 @@ class TasksView(ctk.CTkFrame):
         sel = self._selected()
         if sel and messagebox.askyesno("Eliminar", f"¿Eliminar {len(sel)} tarea(s)?", parent=self):
             for tid in sel:
-                self.app.service.db.remove_task(tid)
+                if tid.startswith("f:"):
+                    self.app.service.db.remove_followup(tid[2:])
+                else:
+                    self.app.service.db.remove_task(tid)
             self.refresh()

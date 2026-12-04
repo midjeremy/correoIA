@@ -119,6 +119,16 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.auto_analyze.pack(anchor="w", padx=12, pady=6)
         if st.get("auto_analyze", True):
             self.auto_analyze.select()
+        self.pdf_sw = ctk.CTkSwitch(box, text="Leer el texto de los PDF adjuntos (facturas, boletas) para resumir y detectar "
+                                              "gastos", command=lambda: app.service.db.set_setting("read_pdfs", bool(self.pdf_sw.get())))
+        self.pdf_sw.pack(anchor="w", padx=12, pady=6)
+        if st.get("read_pdfs", True):
+            self.pdf_sw.select()
+        self.scam_sw = ctk.CTkSwitch(box, text="Marcar posibles estafas (phishing) con ⚠ y explicar por qué",
+                                     command=lambda: app.service.db.set_setting("detect_scams", bool(self.scam_sw.get())))
+        self.scam_sw.pack(anchor="w", padx=12, pady=6)
+        if st.get("detect_scams", True):
+            self.scam_sw.select()
         row = ctk.CTkFrame(box, fg_color="transparent")
         row.pack(fill="x", padx=12, pady=(6, 12))
         ctk.CTkLabel(row, text="Tema:").pack(side="left")

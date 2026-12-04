@@ -87,10 +87,14 @@ def style_treeview(root) -> None:
     style.map("Treeview.Heading", background=[("active", head)])
 
 
-def make_tree(parent, columns: dict[str, tuple[str, int]]) -> ttk.Treeview:
-    """columns = {id: (titulo, ancho)}"""
+def make_tree(parent, columns: dict[str, tuple[str, int]], tree_column: int = 0) -> ttk.Treeview:
+    """columns = {id: (titulo, ancho)}. tree_column > 0 agrega a la izquierda la columna con ▸ para
+    desplegar filas hijas (conversaciones) de ese ancho."""
     frame = ctk.CTkFrame(parent, fg_color="transparent")
-    tree = ttk.Treeview(frame, columns=list(columns), show="headings", selectmode="extended")
+    tree = ttk.Treeview(frame, columns=list(columns), show="tree headings" if tree_column else "headings",
+                        selectmode="extended")
+    if tree_column:
+        tree.column("#0", width=tree_column, minwidth=tree_column, stretch=False)
     for cid, (title, width) in columns.items():
         tree.heading(cid, text=title)
         tree.column(cid, width=width, anchor="w", stretch=True)

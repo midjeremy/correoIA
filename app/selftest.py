@@ -80,12 +80,15 @@ def _check_app_modules() -> str:
     import importlib
 
     mods = ["app.ui.main_window", "app.uninstaller", "app.ollama_manager", "app.autostart",
-            "app.providers.gmail", "app.providers.outlook", "app.updater", "app.mailmerge", "app.backup", "app.ask", "app.security"]
+            "app.providers.gmail", "app.providers.outlook", "app.updater", "app.mailmerge", "app.backup", "app.ask", "app.security",
+            "app.phishing", "app.threads", "app.ui.purchases", "app.ui.cleanup"]
     for m in mods:
         importlib.import_module(m)
     if sys.platform.startswith("win"):
         import winreg  # noqa: F401 - necesario para el inicio con Windows
-    return f"{len(mods)} módulos de la app OK"
+    import pypdf  # noqa: F401 - lectura de PDF adjuntos
+
+    return f"{len(mods)} módulos de la app OK, pypdf OK"
 
 
 CHECKS = [

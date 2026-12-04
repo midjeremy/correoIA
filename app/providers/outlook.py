@@ -14,8 +14,11 @@ import requests
 import base64
 from pathlib import Path
 
-from .base import (MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, check_attachments, guess_mime, html_to_text,
-                   outlook_category, split_addresses)
+from .base import (MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, append_pdf_texts, check_attachments,
+                   extract_pdf_text, guess_mime, html_to_text, is_pdf, links_in_text, outlook_category,
+                   parse_auth_results, parse_unsubscribe, split_addresses)
+
+PDF_DOWNLOAD_MAX = 5 * 1024 * 1024  # al recibir, solo se leen PDFs de hasta 5 MB
 
 AUTHORITY = "https://login.microsoftonline.com/common"  # cuentas personales y de trabajo
 SCOPES = ["Mail.Read", "Mail.Send", "User.Read"]
@@ -24,7 +27,9 @@ GRAPH = "https://graph.microsoft.com/v1.0"
 
 
 class OutlookProvider:
-    def __init__(self, address: str, client_id: str, token_cache: str | None, on_cache_change=None) -> None:
+    def __init__(self, address: str, client_id: str, token_cache: str | None, on_cache_change=None,
+                 read_pdfs: bool = True) -> None:
+        self.read_pdfs = read_pdfs
         if not client_id:
             raise ProviderError("Falta el Client ID de Azure para Outlook (pestaña Configuración).")
         self.address = address
@@ -89,12 +94,20 @@ class OutlookProvider:
         params = {
             "$top": str(min(limit, 100)),
             "$orderby": "receivedDateTime desc",
-            "$select": "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,hasAttachments",
+            "$select": ("id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,hasAttachments,conversationId,"
+                        "replyTo,internetMessageId,internetMessageHeaders"),
         }
         if last_date:
             params["$filter"] = f"receivedDateTime gt {last_date}"
         headers_extra = {"Prefer": 'outlook.body-content-type="text"'}
-        r = self._request("GET", "/me/mailFolders/inbox/messages", params=params, headers=headers_extra)
+        try:
+            r = self._request("GET", "/me/mailFolders/inbox/messages", params=params, headers=headers_extra)
+        except ProviderError as e:
+            if " 400" not in str(e):
+                raise
+            # Por si la cuenta no permite pedir las cabeceras en la lista: se reciben sin ellas
+            params["$select"] = params["$select"].replace(",internetMessageHeaders", "")
+            r = self._request("GET", "/me/mailFolders/inbox/messages", params=params, headers=headers_extra)
         items = r.json().get("value", [])
         out = []
         newest = last_date
@@ -106,18 +119,53 @@ class OutlookProvider:
             body = (m.get("body") or {}).get("content") or m.get("bodyPreview", "")
             if (m.get("body") or {}).get("contentType") == "html":
                 body = html_to_text(body)
+            atts = self._safe_list_attachments(m["id"]) if m.get("hasAttachments") else []
+            text = body.strip()[:MAX_BODY_CHARS]
+            if self.read_pdfs and atts:
+                text = append_pdf_texts(text, self._pdf_texts(m["id"], atts))
             out.append({
                 "uid": m["id"],
                 "from": f'{sender.get("name", "")} <{sender.get("address", "")}>'.strip(),
                 "to": ", ".join(t["emailAddress"]["address"] for t in m.get("toRecipients", [])),
                 "subject": m.get("subject") or "(sin asunto)",
                 "date": _utc_to_local(received),
-                "body": body.strip()[:MAX_BODY_CHARS],
-                "attachments": self._safe_list_attachments(m["id"]) if m.get("hasAttachments") else [],
+                "body": text,
+                "attachments": atts,
+                "links": links_in_text(body),
+                "thread_id": m.get("conversationId") or "",
+                **_header_extras(m),
             })
         return out, newest
 
     # ---------- adjuntos ----------
+    def _pdf_texts(self, mid: str, atts: list | None, limit: int = 2) -> list[tuple[str, str]]:
+        out = []
+        for a in [a for a in atts or [] if is_pdf(a) and 0 < a.get("size", 0) <= PDF_DOWNLOAD_MAX][:limit]:
+            try:
+                name, data = self.download_attachment(mid, a["id"])
+            except ProviderError:
+                continue
+            text = extract_pdf_text(data)
+            if text:
+                out.append((a.get("name") or name, text))
+        return out
+
+    def message_details(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> dict:
+        """Datos extra de un correo recibido antes de la 1.5.0 (cabeceras, PDF)."""
+        try:
+            m = self._request("GET", f"/me/messages/{uid}", params={
+                "$select": "id,conversationId,replyTo,internetMessageId,internetMessageHeaders,hasAttachments"}).json()
+        except ProviderError as e:
+            if "404" in str(e):
+                raise ProviderError("No se encontró el correo en Outlook (¿se movió a otra carpeta o se borró?).") from e
+            raise
+        atts = self.list_attachments(uid) if m.get("hasAttachments") else []
+        return {"attachments": atts, "pdf_texts": self._pdf_texts(uid, atts), "thread_id": m.get("conversationId") or "",
+                **_header_extras(m)}
+
+    def unsubscribe_info(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> dict | None:
+        return self.message_details(uid).get("list_unsubscribe")
+
     def _safe_list_attachments(self, mid: str):
         try:
             return self.list_attachments(mid)
@@ -200,6 +248,22 @@ class OutlookProvider:
                 "contentBytes": base64.b64encode(Path(p).read_bytes()).decode(),
             } for p in attachments]
         self._request("POST", "/me/sendMail", json=payload)
+
+
+def _header_extras(m: dict) -> dict:
+    headers = {}
+    for h in m.get("internetMessageHeaders") or []:
+        headers.setdefault(str(h.get("name", "")).lower(), str(h.get("value", "")))
+    reply = (m.get("replyTo") or [{}])
+    reply_addr = ((reply[0] if reply else {}).get("emailAddress") or {}).get("address", "")
+    return {
+        "message_id": m.get("internetMessageId") or headers.get("message-id", ""),
+        "reply_to": reply_addr[:300],
+        "in_reply_to": headers.get("in-reply-to", "")[:300],
+        "references": " ".join(headers.get("references", "").split()[-10:])[:1500],
+        "list_unsubscribe": parse_unsubscribe(headers.get("list-unsubscribe"), headers.get("list-unsubscribe-post")),
+        "auth": parse_auth_results(headers.get("authentication-results", "")),
+    }
 
 
 def _utc_to_local(value: str) -> str:

@@ -10,6 +10,10 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 - **Pregunta a tus correos** en lenguaje normal ("¿cuánto pagué este mes?"), con la respuesta citando los correos.
 - **Adjunta archivos** al redactar y en los envíos programados, y **abre o guarda los adjuntos** de los correos recibidos.
 - **PIN para abrir la app** y **respaldo** de tus datos para pasarlos a otro PC.
+- **Gastos y envíos**: la IA arma tu lista de facturas y boletas del mes (lee también los **PDF adjuntos**), exportable a Excel, y sigue tus compras con su número de seguimiento.
+- **Detector de estafas**: marca con ⚠ los correos que se hacen pasar por bancos o tiendas, con enlaces engañosos o adjuntos peligrosos, y explica por qué.
+- **Limpieza de suscripciones**: quién te escribe más y darte de baja, archivarlo todo o mandarlo siempre a "No importante".
+- **Posponer correos**, **conversaciones agrupadas** y **aviso si no te responden** un correo que enviaste.
 - **Ordena tu bandeja real** (opcional): etiquetas en Gmail según la categoría y archivar o marcar como leídos los "No importante".
 - **Instalador de Windows** con acceso directo y entrada en "Agregar o quitar programas".
 - **Envío masivo desde Excel o CSV**: un correo personalizado por fila (`{nombre}`, `{monto}`…), con vista previa, progreso y resultados.
@@ -45,6 +49,12 @@ App de escritorio para Windows, hecha en Python, que trabaja con **Gmail** y **O
 19. [Adjuntar archivos y ver los recibidos](#19-adjuntar-archivos-y-ver-los-recibidos)
 20. [PIN para abrir CorreoIA](#20-pin-para-abrir-correoia)
 21. [Respaldo y restauración](#21-respaldo-y-restauración)
+22. [Gastos y facturas (con lectura de PDF)](#22-gastos-y-facturas-con-lectura-de-pdf)
+23. [Seguimiento de envíos](#23-seguimiento-de-envíos)
+24. [Detector de estafas](#24-detector-de-estafas)
+25. [Limpieza de suscripciones](#25-limpieza-de-suscripciones)
+26. [Posponer correos y conversaciones](#26-posponer-correos-y-conversaciones)
+27. [Aviso de correos sin respuesta](#27-aviso-de-correos-sin-respuesta)
 
 ---
 
@@ -396,6 +406,8 @@ app/updater.py             buscar, descargar, verificar e instalar versiones nue
 app/security.py            PIN (huella scrypt, esperas tras intentos fallidos)
 app/backup.py              respaldo .correoia (secretos cifrados con contraseña) y restauración
 app/ask.py                 preguntar a tus correos: elegir los correos relevantes
+app/phishing.py            detector de estafas sin IA (marcas suplantadas, enlaces engañosos, adjuntos)
+app/threads.py             agrupar correos por conversación
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 tests/                     pruebas automáticas (pytest)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
@@ -404,7 +416,7 @@ app/providers/outlook.py   Microsoft Graph + MSAL
 app/ui/                    interfaz (CustomTkinter + matplotlib)
   dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py
   uninstall.py  update_dialog.py  reply_dialog.py  digest.py  bulk.py  tasks.py  ask_view.py
-  lock.py  backup_dialogs.py
+  lock.py  backup_dialogs.py  purchases.py (gastos y envíos)  cleanup.py (limpieza)
 CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
@@ -695,4 +707,61 @@ El respaldo incluye cuentas, correos guardados (con su texto), resúmenes, categ
 3. *Configuración → Datos → Restaurar respaldo…*
 
 > 🔒 Guarda los respaldos en un lugar seguro: contienen tus correos guardados. Los secretos van cifrados solo si los incluiste, y siempre con tu contraseña de respaldo.
+
+---
+
+## 22. Gastos y facturas (con lectura de PDF)
+
+Sección **💳 Gastos y envíos → Gastos**. Al analizar cada correo, la IA reconoce facturas, boletas, cobros, comprobantes de pago y compras, y anota **empresa, monto, moneda, fecha, tipo** y si está **por pagar** o **pagado**.
+
+- Eliges el **mes** (o *Todo*) y ves el **total**, lo **por pagar** y un gráfico **por empresa**. Si hay varias monedas, se suman por separado.
+- **✓ Pagado / ↺ Por pagar**, **✎ Editar** (si la IA se equivocó en el monto o la empresa; lo que editas a mano no se vuelve a cambiar), **+ Agregar gasto** a mano y **Eliminar** (solo de la lista; el correo no se toca).
+- **⬇ Exportar a Excel** (`.xlsx`) con el detalle y los totales.
+- **🔍 Buscar en correos anteriores**: revisa con IA los correos de los últimos 4 meses que podrían ser gastos o envíos (por palabras como *factura, boleta, pedido, despacho…*). Antes de empezar te muestra el costo estimado. Las categorías que pusiste a mano se conservan.
+
+**Lectura de PDF:** muchas facturas traen el monto solo en el PDF adjunto. CorreoIA extrae el texto de hasta 2 PDF por correo (hasta 3000 caracteres en total) y se lo da a la IA junto al correo; también lo ves al final del texto del correo. Funciona con PDF de texto, no con escaneos (imágenes) ni PDF protegidos con contraseña.
+- Se activa o desactiva en *Configuración → Automatización → Leer el texto de los PDF adjuntos*.
+- En los correos anteriores, el botón **✦ Leer** junto al PDF en la Bandeja lo lee y vuelve a analizar ese correo.
+- El texto del PDF se procesa en tu PC; a la IA solo va ese texto, igual que el del correo.
+
+## 23. Seguimiento de envíos
+
+Sección **💳 Gastos y envíos → Envíos**. La IA reconoce los avisos de *pedido confirmado, preparando, despachado, en camino, en reparto, entregado* o *con problemas*, con la tienda, la empresa de transporte, el **número de seguimiento** y la fecha estimada.
+- Cada aviso nuevo de la misma compra (mismo número de seguimiento) **actualiza el estado** en vez de crear otra fila.
+- Te avisa cuando un envío está **en reparto**, se **entregó** o tiene un **problema**.
+- **🔎 Rastrear** abre la página de seguimiento (DHL, FedEx, UPS y USPS directo; las demás empresas, en el buscador 17TRACK). **✓ Marcar entregado** si ya llegó.
+
+## 24. Detector de estafas
+
+CorreoIA marca con **⚠** en la Bandeja los correos sospechosos y, al abrirlos, muestra un recuadro rojo con los motivos. Sin costo de IA, revisa:
+- remitentes que **dicen ser** un banco, tienda o servicio (PayPal, Netflix, Amazon, Apple, Microsoft, Google, Mercado Libre, BancoEstado, Santander, BCI, Falabella, Correos de Chile, DHL, Entel…) pero escriben desde otro dominio;
+- **enlaces engañosos**: el texto muestra una dirección y lleva a otra, enlaces a direcciones IP, acortadores o dominios con letras de otros alfabetos;
+- **adjuntos peligrosos** o disfrazados (`Factura.pdf.exe`);
+- fallos de **verificación del remitente** (SPF/DMARC) que informa Gmail u Outlook;
+- **frases de presión** ("tu cuenta será suspendida", "confirma tus datos", "tarjeta de coordenadas"…) junto a enlaces o adjuntos.
+
+Si usas IA, además da su opinión, y gana el nivel más alto. Los correos de riesgo alto se avisan como *"⚠ Posible estafa"*. Con **No es estafa** quitas el aviso y, si quieres, confías en ese remitente desde entonces. Nunca se borra ni se bloquea nada. Se puede desactivar en *Configuración → Automatización*.
+
+> Ningún detector es perfecto: ante la duda, no abras enlaces ni adjuntos y entra al sitio escribiendo tú la dirección.
+
+## 25. Limpieza de suscripciones
+
+Sección **🧹 Limpieza**: los remitentes que más te escriben (primero boletines y publicidad), con cuántos correos enviaron, cuántos el último mes y cuántos fueron "No importante".
+- **✋ Darme de baja**: si el remitente ofrece la baja automática estándar (*List-Unsubscribe One-Click*), CorreoIA la pide sola. Si no, abre su página de baja o envía el correo de baja que indica, tras preguntarte. **No ofrece darse de baja de correos marcados como estafa**: eso le confirmaría que tu dirección existe.
+- **🗄 Archivar todos sus correos** en Gmail/Outlook (salen de Recibidos; no se borran).
+- **⬇ Siempre «No importante»**: crea la regla para ese remitente (como al corregir una categoría).
+- **📨 Ver sus correos** en la Bandeja.
+
+## 26. Posponer correos y conversaciones
+
+**⏰ Posponer** (en el detalle del correo en la Bandeja): *en 3 horas, esta tarde, mañana 09:00, el lunes, en una semana* o la fecha que elijas. El correo se oculta y, a esa hora, vuelve a la bandeja con 🔔 y un aviso. Los pospuestos se ven en el filtro **⏰ Pospuestos**, donde también puedes quitar la posposición.
+
+**💬 Agrupar conversaciones** (casilla arriba en la Bandeja): las respuestas de un mismo hilo se agrupan bajo el correo más reciente, con el total entre paréntesis; ▸ los despliega. Usa el identificador de conversación de Gmail/Outlook en los correos nuevos; en los anteriores agrupa por asunto, solo si hay respuestas ("Re:", "RV:"), para no juntar correos que solo comparten un asunto como "Tu factura".
+
+## 27. Aviso de correos sin respuesta
+
+Al redactar, marca **⏳ Avisarme si no responden en N días** (1 a 14). Si en ese plazo no llega una respuesta de esa persona (o un correo que responde al tuyo), CorreoIA te avisa. También funciona en los envíos programados.
+- La lista está en **Tareas → ⏳ Esperando respuesta**: cuándo avisa, a quién y cuándo lo enviaste. Cuando llega la respuesta se marca sola como *Respondió*; **Abrir el correo** abre esa respuesta.
+- **✉ Escribir recordatorio** prepara en Redactar un correo de seguimiento cordial para que lo revises y envíes.
+- **Marcar como hecha** lo cierra; **Cambiar fecha** cambia el día del aviso.
 

@@ -49,12 +49,17 @@ class ComposeView(ctk.CTkFrame):
 
         opts = ctk.CTkFrame(self, fg_color="transparent")
         opts.grid(row=7, column=1, sticky="ew", pady=(4, 10))
-        self.separate = ctk.CTkCheckBox(opts, text="Enviar un correo por destinatario (no ven a los demás)")
+        self.separate = ctk.CTkCheckBox(opts, text="Uno por destinatario (no ven a los demás)")
         self.separate.pack(side="left")
+        self.followup = ctk.CTkCheckBox(opts, text="⏳ Avisarme si no responden en")
+        self.followup.pack(side="left", padx=(16, 4))
+        self.followup_days = ctk.StringVar(value=f'{int(app.service.db.settings.get("followup_days", 3))} días')
+        ctk.CTkOptionMenu(opts, variable=self.followup_days, width=90,
+                          values=[f"{d} día{'s' if d > 1 else ''}" for d in (1, 2, 3, 5, 7, 14)]).pack(side="left")
         ctk.CTkButton(opts, text="📎  Adjuntar archivos…", width=170, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.add_attachments).pack(side="right")
         self.attachments: list[str] = []
-        self.attach_box = ctk.CTkFrame(self, fg_color="transparent")
+        self.attach_box = ctk.CTkFrame(self, fg_color="transparent", height=1)
         self.attach_box.grid(row=8, column=1, sticky="ew")
 
         # Programación
@@ -124,6 +129,7 @@ class ComposeView(ctk.CTkFrame):
             "account_id": acc_id, "to": to, "cc": self.cc.get().strip(), "subject": self.subject.get().strip(),
             "body": text_box_get(self.body), "separate": bool(self.separate.get()),
             "attachments": list(self.attachments),
+            "followup_days": int(self.followup_days.get().split()[0]) if self.followup.get() else 0,
         }
 
     def send_now(self) -> None:
@@ -138,7 +144,9 @@ class ComposeView(ctk.CTkFrame):
             if errors:
                 Toast(self.app, f"Enviados: {ok}. Errores:\n" + "\n".join(errors[:3]), "error", 8000)
             else:
-                Toast(self.app, f"Correo enviado ({ok}).", "ok")
+                Toast(self.app, f"Correo enviado ({ok})." + (
+                    f" Te avisaré si no responden en {data['followup_days']} día(s) (lo ves en Tareas)."
+                    if data.get("followup_days") else ""), "ok", 6000 if data.get("followup_days") else 3500)
                 self.clear()
             self.app.refresh_all()
 
@@ -179,6 +187,7 @@ class ComposeView(ctk.CTkFrame):
             e.delete(0, "end")
         text_box_set(self.body, "")
         self.separate.deselect()
+        self.followup.deselect()
         self.attachments = []
         self.render_attachments()
 

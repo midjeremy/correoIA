@@ -3,8 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from datetime import datetime, timedelta
+
 import customtkinter as ctk
 
+from .. import threads
 from ..database import CATEGORIES, CATEGORY_LABELS
 from .common import CAT_COLORS, Toast, account_label, fmt_date, make_tree, run_bg, text_box_set
 
@@ -17,8 +20,19 @@ def _fmt_size(size) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
 
 
-def _subject(e: dict) -> str:
-    return ("📎 " if e.get("attachments") else "") + (e.get("subject") or "")
+def _subject(e: dict, count: int = 1) -> str:
+    prefix = ""
+    if (e.get("risk") or {}).get("level") == "alto":
+        prefix += "⚠ "
+    if e.get("resurfaced"):
+        prefix += "🔔 "
+    if e.get("attachments"):
+        prefix += "📎 "
+    return prefix + (e.get("subject") or "") + (f"  ({count})" if count > 1 else "")
+
+
+def _snoozed(e: dict, now: str) -> bool:
+    return bool(e.get("snoozed_until")) and e["snoozed_until"] > now
 
 
 def open_file(path: str) -> None:
@@ -35,7 +49,9 @@ def open_file(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
-FILTERS = {"Todas": "all", **{CATEGORY_LABELS[c]: c for c in (*CATEGORIES, None)}}
+SNOOZED = "⏰ Pospuestos"
+FILTERS = {"Todas": "all", **{CATEGORY_LABELS[c]: c for c in (*CATEGORIES, None)}, SNOOZED: "all"}
+RISK_COLOR = "#e5484d"
 
 
 class InboxView(ctk.CTkFrame):
@@ -46,6 +62,7 @@ class InboxView(ctk.CTkFrame):
         self.grid_columnconfigure(1, weight=2, minsize=380)
         self.grid_rowconfigure(2, weight=1)
         self._rows: dict[str, dict] = {}
+        self._thread_of: dict[str, int] = {}
 
         head = ctk.CTkFrame(self, fg_color="transparent")
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 10))
@@ -55,6 +72,9 @@ class InboxView(ctk.CTkFrame):
                       command=self.analyze_pending).pack(side="right", padx=8)
         ctk.CTkButton(head, text="↻  Re-analizar todo con IA", width=190, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.reanalyze_all).pack(side="right")
+        self.threads_var = ctk.BooleanVar(value=bool(app.service.db.settings.get("inbox_threads", True)))
+        ctk.CTkCheckBox(head, text="💬 Agrupar conversaciones", variable=self.threads_var,
+                        command=self._toggle_threads).pack(side="right", padx=12)
 
         bar = ctk.CTkFrame(self, fg_color="transparent")
         bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
@@ -64,26 +84,27 @@ class InboxView(ctk.CTkFrame):
                                command=lambda _v: self.refresh()).pack(side="left", padx=(6, 16))
         ctk.CTkLabel(bar, text="Cuenta:").pack(side="left")
         self.acc_var = ctk.StringVar(value="Todas")
-        self.acc_menu = ctk.CTkOptionMenu(bar, variable=self.acc_var, values=["Todas"], width=260,
+        self.acc_menu = ctk.CTkOptionMenu(bar, variable=self.acc_var, values=["Todas"], width=200,
                                           command=lambda _v: self.refresh())
         self.acc_menu.pack(side="left", padx=6)
-        self.search = ctk.CTkEntry(bar, placeholder_text="Buscar…", width=200)
+        self.search = ctk.CTkEntry(bar, placeholder_text="Buscar…", width=160)
         self.search.pack(side="right")
         self.search.bind("<KeyRelease>", lambda _e: self.refresh())
 
         self.tree = make_tree(self, {
             "cat": ("Categoría", 110), "date": ("Fecha", 120), "from": ("De", 170), "subject": ("Asunto", 260),
-        })
+        }, tree_column=28)
         self.tree.container.grid(row=2, column=0, sticky="nsew", padx=(0, 10))
         for c in (*CATEGORIES, None):
             self.tree.tag_configure(str(c), foreground=CAT_COLORS[c])
+        self.tree.tag_configure("risk", foreground=RISK_COLOR)
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self.show_selected())
 
         # Detalle
         det = ctk.CTkFrame(self, corner_radius=12)
         det.grid(row=2, column=1, sticky="nsew")
         det.grid_columnconfigure(0, weight=1)
-        det.grid_rowconfigure(5, weight=1)
+        det.grid_rowconfigure(6, weight=1)
         self.d_subject = ctk.CTkLabel(det, text="Selecciona un correo", font=ctk.CTkFont(size=16, weight="bold"),
                                       wraplength=340, justify="left", anchor="w")
         self.d_subject.grid(row=0, column=0, sticky="ew", padx=14, pady=(12, 2))
@@ -93,34 +114,48 @@ class InboxView(ctk.CTkFrame):
                                   font=ctk.CTkFont(weight="bold"))
         self.d_cat.grid(row=2, column=0, sticky="ew", padx=14, pady=(6, 0))
         sumbox = ctk.CTkFrame(det, fg_color=("gray86", "gray20"), corner_radius=8)
-        sumbox.grid(row=3, column=0, sticky="ew", padx=14, pady=8)
+        self.d_risk = ctk.CTkFrame(det, fg_color=("#ffe3e3", "#3b1219"), corner_radius=8)
+        self.d_risk.grid(row=3, column=0, sticky="ew", padx=14, pady=(8, 0))
+        self.d_risk.grid_columnconfigure(0, weight=1)
+        self.d_risk_label = ctk.CTkLabel(self.d_risk, text="", justify="left", anchor="w", wraplength=250,
+                                         text_color=RISK_COLOR)
+        self.d_risk_label.grid(row=0, column=0, sticky="ew", padx=10, pady=8)
+        ctk.CTkButton(self.d_risk, text="No es estafa", width=90, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.not_scam).grid(row=0, column=1, padx=8)
+        self.d_risk.grid_remove()
+        sumbox.grid(row=4, column=0, sticky="ew", padx=14, pady=8)
         ctk.CTkLabel(sumbox, text="Resumen", font=ctk.CTkFont(size=12, weight="bold")).pack(anchor="w", padx=10, pady=(6, 0))
         self.d_summary = ctk.CTkLabel(sumbox, text="", wraplength=340, justify="left", anchor="w")
         self.d_summary.pack(anchor="w", fill="x", padx=10, pady=(0, 8))
         self.d_atts = ctk.CTkFrame(det, fg_color=("gray86", "gray20"), corner_radius=8)
-        self.d_atts.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self.d_atts.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 8))
         self.d_atts.grid_remove()
         self._att_loading: set[str] = set()
         self._att_errors: dict[str, str] = {}
         self.d_body = ctk.CTkTextbox(det, wrap="word")
-        self.d_body.grid(row=5, column=0, sticky="nsew", padx=14, pady=(0, 8))
+        self.d_body.grid(row=6, column=0, sticky="nsew", padx=14, pady=(0, 8))
 
         actions = ctk.CTkFrame(det, fg_color="transparent")
-        actions.grid(row=6, column=0, sticky="ew", padx=14, pady=(0, 6))
+        actions.grid(row=7, column=0, sticky="ew", padx=14, pady=(0, 6))
         actions2 = ctk.CTkFrame(det, fg_color="transparent")
-        actions2.grid(row=7, column=0, sticky="ew", padx=14, pady=(0, 12))
+        actions2.grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 6))
+        actions3 = ctk.CTkFrame(det, fg_color="transparent")
+        actions3.grid(row=9, column=0, sticky="ew", padx=14, pady=(0, 12))
         ctk.CTkLabel(actions, text="Mover a:").pack(side="left")
         for c in CATEGORIES:
             ctk.CTkButton(actions, text=CATEGORY_LABELS[c], width=10, fg_color=CAT_COLORS[c],
                           hover_color=CAT_COLORS[c], text_color="white",
                           command=lambda cat=c: self.set_category(cat)).pack(side="left", padx=3)
-        ctk.CTkButton(actions2, text="✦ Responder con IA", width=10, fg_color="#7048e8", hover_color="#5f3dc4",
+        ctk.CTkButton(actions3, text="✦ Responder con IA", width=10, fg_color="#7048e8", hover_color="#5f3dc4",
                       command=self.reply_ai).pack(side="right")
-        ctk.CTkButton(actions2, text="↩ Responder", width=10, command=self.reply).pack(side="right", padx=(6, 6))
+        ctk.CTkButton(actions3, text="↩ Responder", width=10, command=self.reply).pack(side="right", padx=(6, 6))
         ctk.CTkButton(actions2, text="🗄 Archivar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=lambda: self.box_action({"archive": True})).pack(side="left")
         ctk.CTkButton(actions2, text="✓ Leído", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=lambda: self.box_action({"read": True})).pack(side="left", padx=6)
+        self.snooze_btn = ctk.CTkButton(actions2, text="⏰ Posponer", width=10, fg_color="transparent", border_width=1,
+                                        text_color=("gray10", "gray90"), command=self.snooze_menu)
+        self.snooze_btn.pack(side="left")
         ctk.CTkButton(actions2, text="Re-analizar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.reanalyze).pack(side="right", padx=6)
 
@@ -134,21 +169,50 @@ class InboxView(ctk.CTkFrame):
             self.acc_var.set("Todas")
         acc_id = next((a["id"] for a in accs if account_label(a) == self.acc_var.get()), None)
         emails = db.emails(acc_id, FILTERS[self.cat_var.get()])
+        now = datetime.now().replace(microsecond=0).isoformat()
+        if self.cat_var.get() == SNOOZED:
+            emails = sorted((e for e in emails if _snoozed(e, now)), key=lambda e: e["snoozed_until"])
+        else:
+            emails = [e for e in emails if not _snoozed(e, now)]
         q = self.search.get().strip().lower()
         if q:
             emails = [e for e in emails if q in f'{e["subject"]} {e["from"]} {e.get("summary", "")} '
                       f'{" ".join(a.get("name", "") for a in e.get("attachments") or [])}'.lower()]
 
         selected = set(self.tree.selection())
+        opened = {k for k in self.tree.get_children() if self.tree.item(k, "open")}
         self.tree.delete(*self.tree.get_children())
         self._rows = {}
-        for e in emails:
-            self._rows[e["key"]] = e
-            self.tree.insert("", "end", iid=e["key"], tags=(str(e.get("category")),), values=(
-                CATEGORY_LABELS.get(e.get("category")), fmt_date(e["date"]), e["from"][:60], _subject(e)))
+        self._thread_of = {}
+        groups = threads.group(emails) if self.threads_var.get() and self.cat_var.get() != SNOOZED else [[e] for e in emails]
+        for g in groups:
+            head = g[0]
+            self._insert_row("", head, len(g))
+            for e in g[1:]:
+                self._insert_row(head["key"], e)
+            if len(g) > 1:
+                for e in g:
+                    self._thread_of[e["key"]] = len(g)
+                if head["key"] in opened:
+                    self.tree.item(head["key"], open=True)
         keep = [k for k in selected if k in self._rows]
         if keep:
+            for k in keep:
+                parent = self.tree.parent(k)
+                if parent:
+                    self.tree.item(parent, open=True)
             self.tree.selection_set(keep)
+
+    def _insert_row(self, parent: str, e: dict, count: int = 1) -> None:
+        self._rows[e["key"]] = e
+        tags = (str(e.get("category")),) + (("risk",) if (e.get("risk") or {}).get("level") == "alto" else ())
+        self.tree.insert(parent, "end", iid=e["key"], tags=tags, values=(
+            CATEGORY_LABELS.get(e.get("category")), fmt_date(e["date"]), e["from"][:60],
+            ("↳ " if parent else "") + _subject(e, count)))
+
+    def _toggle_threads(self) -> None:
+        self.app.service.db.set_setting("inbox_threads", bool(self.threads_var.get()))
+        self.refresh()
 
     def select(self, key: str) -> None:
         self.cat_var.set("Todas")
@@ -156,6 +220,9 @@ class InboxView(ctk.CTkFrame):
         self.search.delete(0, "end")
         self.refresh()
         if key in self._rows:
+            parent = self.tree.parent(key)
+            if parent:
+                self.tree.item(parent, open=True)
             self.tree.selection_set(key)
             self.tree.see(key)
 
@@ -168,13 +235,101 @@ class InboxView(ctk.CTkFrame):
             return
         acc = self.app.service.db.get_account(e["account_id"])
         self.d_subject.configure(text=e["subject"])
-        self.d_meta.configure(text=f'De: {e["from"]}\nFecha: {fmt_date(e["date"])}\nCuenta: {acc["email"] if acc else "?"}')
+        meta = f'De: {e["from"]}\nFecha: {fmt_date(e["date"])}\nCuenta: {acc["email"] if acc else "?"}'
+        if self._thread_of.get(e["key"], 1) > 1:
+            meta += f'\n💬 Conversación de {self._thread_of[e["key"]]} correos (▸ en la lista para verlos)'
+        if e.get("snoozed_until"):
+            meta += f'\n⏰ Pospuesto hasta {fmt_date(e["snoozed_until"])}'
+        self.d_meta.configure(text=meta)
+        risk = e.get("risk") or {}
+        if risk.get("level"):
+            title = "⚠ POSIBLE ESTAFA" if risk["level"] == "alto" else "⚠ Correo con señales dudosas"
+            self.d_risk_label.configure(text=title + "\n" + "\n".join("• " + r for r in risk.get("reasons", [])[:4])
+                                        + "\nNo abras enlaces ni adjuntos, ni entregues datos o claves.")
+            self.d_risk.grid()
+        else:
+            self.d_risk.grid_remove()
+        self.snooze_btn.configure(text="⏰ Quitar posposición" if e.get("snoozed_until") else "⏰ Posponer")
+        if e.get("resurfaced"):
+            self.app.service.db.update_email(e["key"], resurfaced="")
+            e["resurfaced"] = ""
         cat = e.get("category")
         self.d_cat.configure(text=f'● {CATEGORY_LABELS.get(cat)}' + (f'  —  {e["reason"]}' if e.get("reason") else ""),
                              text_color=CAT_COLORS[cat])
         self.d_summary.configure(text=e.get("summary") or "Aún no analizado.")
         text_box_set(self.d_body, e.get("body", ""), readonly=True)
         self._render_attachments(e)
+
+    # ------------------------------------------------------------ estafas
+    def not_scam(self) -> None:
+        from tkinter import messagebox
+
+        key = self._current_key()
+        if not key:
+            return
+        e = self._rows.get(key, {})
+        sender = e.get("from", "")
+        trust = messagebox.askyesnocancel(
+            "No es estafa", f"¿Confiar también en los próximos correos de {sender}?\n\n"
+                            "Sí: no se volverán a marcar.\nNo: solo se quita el aviso de este correo.", parent=self)
+        if trust is None:
+            return
+        self.app.service.mark_not_scam(key, trust_sender=trust)
+        self.refresh()
+        self.show_selected()
+
+    # ------------------------------------------------------------ posponer
+    def snooze_menu(self) -> None:
+        import tkinter as tk
+
+        keys = self._selected_keys()
+        if not keys:
+            return
+        e = self._rows.get(keys[0], {})
+        if e.get("snoozed_until"):
+            for k in keys:
+                self.app.service.snooze(k, None)
+            Toast(self.app, "Se quitó la posposición.", "ok")
+            self.refresh()
+            self.show_selected()
+            return
+        now = datetime.now().replace(second=0, microsecond=0)
+        tomorrow9 = (now + timedelta(days=1)).replace(hour=9, minute=0)
+        monday9 = (now + timedelta(days=(7 - now.weekday()) or 7)).replace(hour=9, minute=0)
+        options = [("En 3 horas", now + timedelta(hours=3))]
+        if now.hour < 17:
+            options.append(("Esta tarde (18:00)", now.replace(hour=18, minute=0)))
+        options += [("Mañana a las 09:00", tomorrow9), ("El lunes a las 09:00", monday9),
+                    ("En una semana", (now + timedelta(days=7)).replace(hour=9, minute=0))]
+        menu = tk.Menu(self, tearoff=0)
+        for label, when in options:
+            menu.add_command(label=f"{label}   ·   {when:%d/%m %H:%M}", command=lambda w=when: self._snooze(keys, w))
+        menu.add_separator()
+        menu.add_command(label="Elegir fecha y hora…", command=lambda: self._snooze_custom(keys))
+        b = self.snooze_btn
+        menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() - 10 - 26 * (len(options) + 2))
+
+    def _snooze_custom(self, keys: list[str]) -> None:
+        dlg = ctk.CTkInputDialog(title="Posponer", text="¿Cuándo te lo recuerdo? (dd/mm/aaaa HH:MM)")
+        value = (dlg.get_input() or "").strip()
+        if not value:
+            return
+        try:
+            when = datetime.strptime(value, "%d/%m/%Y %H:%M")
+        except ValueError:
+            Toast(self.app, "Fecha no válida. Usa dd/mm/aaaa HH:MM, por ejemplo 15/12/2026 09:30.", "error")
+            return
+        if when <= datetime.now():
+            Toast(self.app, "Elige una fecha futura.", "error")
+            return
+        self._snooze(keys, when)
+
+    def _snooze(self, keys: list[str], when: datetime) -> None:
+        for k in keys:
+            self.app.service.snooze(k, when)
+        Toast(self.app, f"{len(keys)} correo(s) pospuesto(s) hasta el {when:%d/%m a las %H:%M}. "
+                        f"Te avisaré y volverán a la bandeja. Los ves en «{SNOOZED}».", "ok", 6000)
+        self.refresh()
 
     # ------------------------------------------------------------ adjuntos
     def _current_key(self) -> str | None:
@@ -215,7 +370,7 @@ class InboxView(ctk.CTkFrame):
             self._attachment_row(holder, key, att)
 
     def _attachment_row(self, parent, key: str, att: dict) -> None:
-        from ..providers.base import is_dangerous
+        from ..providers.base import PDF_MARKER_PREFIX, is_dangerous, is_pdf
 
         row = ctk.CTkFrame(parent, fg_color="transparent")
         row.pack(fill="x", pady=1)
@@ -231,6 +386,9 @@ class InboxView(ctk.CTkFrame):
         if not danger:
             ctk.CTkButton(row, text="Abrir", width=60,
                           command=lambda: self.open_attachment(key, att)).pack(side="right", padx=4)
+        if is_pdf(att) and PDF_MARKER_PREFIX + name + "»]" not in (self._rows.get(key, {}).get("body") or ""):
+            ctk.CTkButton(row, text="✦ Leer", width=60, fg_color="#7048e8", hover_color="#5f3dc4",
+                          command=lambda: self.read_pdf(key)).pack(side="right")
 
     def _load_attachments(self, key: str, force: bool = False) -> None:
         if key in self._att_loading or self._current_key() != key:
@@ -260,6 +418,23 @@ class InboxView(ctk.CTkFrame):
                 self._render_attachments(self._rows[key])
 
         run_bg(self, lambda: self.app.service.email_attachments(key), done, fail)
+
+    def read_pdf(self, key: str) -> None:
+        """Lee el texto de los PDF del correo y lo vuelve a analizar (montos, fechas, tareas)."""
+        self.app.set_status("Leyendo los PDF adjuntos…")
+
+        def done(info):
+            if info["pdfs"]:
+                Toast(self.app, "Se leyeron los PDF y se volvió a analizar el correo.", "ok")
+            else:
+                Toast(self.app, "No se pudo extraer texto del PDF (puede ser una imagen escaneada o estar protegido).",
+                      "info", 7000)
+            self.app.set_status("")
+            self.refresh()
+            self.show_selected()
+
+        run_bg(self, lambda: self.app.service.read_pdfs_and_reanalyze(key), done,
+               lambda e: (self.app.set_status(""), Toast(self.app, f"No se pudo leer el PDF: {e}", "error", 8000)))
 
     def open_attachment(self, key: str, att: dict) -> None:
         self.app.set_status(f"Descargando «{att.get('name')}»…")

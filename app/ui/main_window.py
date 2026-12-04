@@ -20,6 +20,8 @@ from .dashboard import DashboardView
 from .ask_view import AskView
 from .digest import DigestView
 from .tasks import TasksView
+from .purchases import PurchasesView
+from .cleanup import CleanupView
 from .inbox import InboxView
 from .settings import SettingsView
 from .usage import UsageView
@@ -28,10 +30,12 @@ NAV = [
     ("dashboard", "📊  Panel"),
     ("inbox", "📥  Bandeja"),
     ("tasks", "✅  Tareas"),
+    ("purchases", "💳  Gastos y envíos"),
     ("ask", "💬  Preguntar"),
     ("digest", "☀  Resumen diario"),
     ("compose", "✉  Redactar"),
     ("bulk", "📨  Envío masivo"),
+    ("cleanup", "🧹  Limpieza"),
     ("automations", "🕒  Automatizaciones"),
     ("usage", "💲  Uso de IA"),
     ("settings", "⚙  Configuración"),
@@ -70,10 +74,10 @@ class MainWindow(ctk.CTk):
         ctk.CTkLabel(side, text=f"Gmail · Outlook  ·  v{__version__}", text_color=("gray35", "gray65")).pack(pady=(0, 20))
         self.nav_buttons = {}
         for key, label in NAV:
-            b = ctk.CTkButton(side, text=label, anchor="w", height=40, corner_radius=8,
+            b = ctk.CTkButton(side, text=label, anchor="w", height=36, corner_radius=8,
                               fg_color="transparent", text_color=("gray10", "gray90"),
                               hover_color=("gray75", "gray25"), command=lambda k=key: self.show(k))
-            b.pack(fill="x", padx=12, pady=3)
+            b.pack(fill="x", padx=12, pady=2)
             self.nav_buttons[key] = b
         # Aviso de versión nueva (oculto hasta que haya una)
         self.update_info: dict | None = None
@@ -90,10 +94,12 @@ class MainWindow(ctk.CTk):
             "dashboard": DashboardView(self.content, self),
             "inbox": InboxView(self.content, self),
             "tasks": TasksView(self.content, self),
+            "purchases": PurchasesView(self.content, self),
             "ask": AskView(self.content, self),
             "digest": DigestView(self.content, self),
             "compose": ComposeView(self.content, self),
             "bulk": BulkView(self.content, self),
+            "cleanup": CleanupView(self.content, self),
             "automations": AutomationsView(self.content, self),
             "usage": UsageView(self.content, self),
             "settings": SettingsView(self.content, self),
@@ -369,7 +375,11 @@ class MainWindow(ctk.CTk):
             if important:
                 if len(important) == 1:
                     e = important[0]
-                    self._notify(e["summary"] or e["subject"], f'Importante: {e["subject"][:60]}')
+                    if e.get("risk") == "alto":
+                        self._notify("Parece una estafa: no abras sus enlaces ni adjuntos. " + (e["summary"] or ""),
+                                     f'⚠ Posible estafa: {e["subject"][:50]}')
+                    else:
+                        self._notify(e["summary"] or e["subject"], f'Importante: {e["subject"][:60]}')
                 else:
                     subjects = "\n".join("• " + e["subject"][:50] for e in important[:3])
                     self._notify(subjects, f"{len(important)} correos importantes nuevos")
@@ -386,6 +396,31 @@ class MainWindow(ctk.CTk):
             Toast(self, msg, "info", 9000)
             self._notify(msg, "Tareas de CorreoIA")
             if self.current == "tasks":
+                self.refresh_all()
+        elif kind == "snoozed_due":
+            first = data[0]["subject"][:60]
+            msg = f"Recordatorio: «{first}»" + (f" y {len(data) - 1} más" if len(data) > 1 else "") + \
+                  " volvió a tu bandeja."
+            Toast(self, msg, "info", 9000)
+            self._notify(msg, "⏰ Correo pospuesto")
+            if self.current == "inbox":
+                self.refresh_all()
+        elif kind == "followups_due":
+            first = data[0]
+            msg = (f"Sin respuesta: «{first['subject'][:50]}» (a {', '.join(first.get('to', []))[:40]})"
+                   + (f" y {len(data) - 1} más" if len(data) > 1 else "") + ". Míralo en Tareas → Esperando respuesta.")
+            Toast(self, msg, "info", 10000)
+            self._notify(msg, "⏳ Correos sin respuesta")
+            if self.current == "tasks":
+                self.refresh_all()
+        elif kind == "shipment":
+            from .purchases import SHIP_LABELS
+
+            what = data.get("store") or data.get("carrier") or "tu compra"
+            msg = f"{SHIP_LABELS.get(data.get('status'), data.get('status'))}: envío de {what}"
+            Toast(self, msg, "error" if data.get("status") == "problema" else "info", 8000)
+            self._notify(msg, "📦 Seguimiento de envío")
+            if self.current == "purchases":
                 self.refresh_all()
         elif kind == "campaign":
             if data.get("done") and data.get("note") and "Pausado" in data["note"]:

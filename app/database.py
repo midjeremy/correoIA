@@ -37,6 +37,11 @@ _DEFAULT = {
     "digests": [],       # resúmenes diarios generados
     "campaigns": [],     # envíos masivos (con el estado de cada fila)
     "tasks": [],         # tareas y fechas límite (detectadas por la IA o creadas a mano)
+    "expenses": [],      # gastos y facturas detectados en los correos (o agregados a mano)
+    "shipments": [],     # envíos de compras con su número de seguimiento
+    "followups": [],     # correos enviados de los que se espera respuesta
+    "unsubscribed": {},  # remitente -> fecha en que te diste de baja
+    "trusted_senders": [],  # remitentes marcados como "no es estafa"
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -64,6 +69,10 @@ _DEFAULT = {
         "digest_email": False,        # enviarme también el resumen por correo
         "digest_account": "",         # cuenta desde la que se envía (id); vacío = la primera
         "last_digest_date": "",
+        "read_pdfs": True,            # leer el texto de los PDF adjuntos (facturas, boletas)
+        "detect_scams": True,         # marcar posibles estafas (phishing)
+        "inbox_threads": True,        # agrupar la bandeja por conversación
+        "followup_days": 3,           # días por defecto para avisar si no responden
         "reply_tone": "cordial",
         "reply_signature": "",
         "check_updates": True,        # buscar versiones nuevas automáticamente
@@ -158,6 +167,13 @@ class JsonDB:
     def body(self, key: str) -> str:
         with self._lock:
             return self.bodies.get(key, "")
+
+    def set_body(self, key: str, body: str) -> None:
+        """Reemplaza el texto de un correo (se agrega una línea nueva: al cargar gana la última)."""
+        with self._lock:
+            self.bodies[key] = body
+            self._pending_bodies.append((key, body))
+            self.save()
 
     def _with_body(self, e: dict) -> dict:
         return {**e, "body": self.bodies.get(e["key"], "")}
@@ -518,6 +534,149 @@ class JsonDB:
         with self._lock:
             self.data["tasks"] = [t for t in self.data.get("tasks", []) if t["id"] != task_id]
             self.save()
+
+    # ---------- colecciones simples (gastos, envíos, seguimientos) ----------
+    def _items(self, name: str) -> list[dict]:
+        with self._lock:
+            return [copy.deepcopy(x) for x in self.data.setdefault(name, [])]
+
+    def _add_item(self, name: str, item: dict, limit: int = 3000) -> dict:
+        with self._lock:
+            item = {"id": uuid.uuid4().hex[:10], "created": now_iso(), **item}
+            items = self.data.setdefault(name, [])
+            items.append(item)
+            del items[:-limit]
+            self.save()
+            return copy.deepcopy(item)
+
+    def _update_item(self, name: str, item_id: str, **fields) -> None:
+        with self._lock:
+            for x in self.data.setdefault(name, []):
+                if x["id"] == item_id:
+                    x.update(fields)
+            self.save()
+
+    def _remove_item(self, name: str, item_id: str) -> None:
+        with self._lock:
+            self.data[name] = [x for x in self.data.setdefault(name, []) if x["id"] != item_id]
+            self.save()
+
+    # gastos
+    def expenses(self) -> list[dict]:
+        return sorted(self._items("expenses"), key=lambda x: x.get("date") or "", reverse=True)
+
+    def set_email_expense(self, email: dict, expense: dict | None) -> None:
+        """Gasto detectado por la IA en un correo. Al re-analizar se reemplaza, salvo que lo hayas editado."""
+        with self._lock:
+            items = self.data.setdefault("expenses", [])
+            current = next((x for x in items if x.get("email_key") == email["key"]), None)
+            if current and current.get("edited"):
+                return
+            if expense is None:
+                if current:
+                    items.remove(current)
+                    self.save()
+                return
+            fields = {**expense, "date": expense.get("date") or (email.get("date") or "")[:10],
+                      "email_key": email["key"], "email_subject": email.get("subject", ""), "source": "ia"}
+            if current:
+                current.update(fields)
+                self.save()
+            else:
+                self._add_item("expenses", fields)
+
+    def add_expense(self, **fields) -> dict:
+        return self._add_item("expenses", {"source": "manual", "email_key": "", "email_subject": "",
+                                           "amount_text": "", "edited": True, **fields})
+
+    def update_expense(self, expense_id: str, **fields) -> None:
+        self._update_item("expenses", expense_id, edited=True, **fields)
+
+    def remove_expense(self, expense_id: str) -> None:
+        self._remove_item("expenses", expense_id)
+
+    # envíos
+    SHIP_ORDER = ("confirmado", "preparando", "enviado", "en_camino", "en_reparto", "entregado")
+
+    def shipments(self) -> list[dict]:
+        return sorted(self._items("shipments"), key=lambda x: x.get("updated") or "", reverse=True)
+
+    def upsert_shipment(self, email: dict, ship: dict) -> tuple[dict, bool]:
+        """Agrega o actualiza un envío (se reconoce por su número de seguimiento, o por tienda dentro
+        de la misma conversación). Devuelve (envío, cambió_de_estado)."""
+        with self._lock:
+            items = self.data.setdefault("shipments", [])
+            when = email.get("date") or now_iso()
+            current = None
+            if ship.get("tracking"):
+                current = next((x for x in items if x.get("tracking") == ship["tracking"]), None)
+            if current is None:
+                current = next((x for x in items if email["key"] in x.get("email_keys", [])), None)
+            if current is None and email.get("thread_id"):
+                current = next((x for x in items if x.get("thread_id") == email["thread_id"]
+                                and x.get("store", "").lower() == ship.get("store", "").lower()), None)
+            if current is None:
+                item = self._add_item("shipments", {
+                    **ship, "updated": when, "email_keys": [email["key"]], "thread_id": email.get("thread_id", ""),
+                    "subject": email.get("subject", ""), "history": [{"date": when, "status": ship["status"]}]}, 500)
+                return item, True
+            if email["key"] not in current.setdefault("email_keys", []):
+                current["email_keys"].append(email["key"])
+            changed = False
+            if when >= current.get("updated", "") and not current.get("manual_status"):
+                changed = ship["status"] != current.get("status")
+                for k in ("status", "eta"):
+                    if ship.get(k):
+                        current[k] = ship[k]
+                current["updated"] = when
+                if changed:
+                    current.setdefault("history", []).append({"date": when, "status": ship["status"]})
+            for k in ("tracking", "carrier", "store"):
+                if ship.get(k) and not current.get(k):
+                    current[k] = ship[k]
+            self.save()
+            return copy.deepcopy(current), changed
+
+    def update_shipment(self, ship_id: str, **fields) -> None:
+        self._update_item("shipments", ship_id, **fields)
+
+    def remove_shipment(self, ship_id: str) -> None:
+        self._remove_item("shipments", ship_id)
+
+    # seguimiento de correos enviados
+    def followups(self, status: str | None = None) -> list[dict]:
+        out = [f for f in self._items("followups") if status is None or f["status"] == status]
+        return sorted(out, key=lambda f: (f["status"] != "pending", f.get("due", "")))
+
+    def add_followup(self, **fields) -> dict:
+        return self._add_item("followups", {"status": "pending", "notified": "", "replied_key": "", **fields}, 500)
+
+    def update_followup(self, followup_id: str, **fields) -> None:
+        self._update_item("followups", followup_id, **fields)
+
+    def remove_followup(self, followup_id: str) -> None:
+        self._remove_item("followups", followup_id)
+
+    # remitentes
+    def mark_unsubscribed(self, sender: str) -> None:
+        with self._lock:
+            self.data.setdefault("unsubscribed", {})[sender] = now_iso()
+            self.save()
+
+    def unsubscribed(self) -> dict:
+        with self._lock:
+            return dict(self.data.setdefault("unsubscribed", {}))
+
+    def trusted_senders(self) -> set[str]:
+        with self._lock:
+            return set(self.data.setdefault("trusted_senders", []))
+
+    def add_trusted_sender(self, sender: str) -> None:
+        with self._lock:
+            lst = self.data.setdefault("trusted_senders", [])
+            if sender and sender not in lst:
+                lst.append(sender)
+                self.save()
 
     # ---------- envíos masivos ----------
     MAX_CAMPAIGNS = 50

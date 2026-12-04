@@ -28,9 +28,9 @@ SUPPORTS_FALLBACK = {"claude-opus-5-5", "claude-sonnet-5-5"}
 
 # Supuestos para estimar ANTES de llamar a la API (luego se registra el uso real)
 CHARS_PER_TOKEN = 3.0          # español: ~3 caracteres por token (conservador)
-SYSTEM_PROMPT_TOKENS = 450     # instrucciones fijas, una vez por lote
+SYSTEM_PROMPT_TOKENS = 1400    # instrucciones fijas y formato de respuesta, una vez por lote
 OVERHEAD_TOKENS_PER_EMAIL = 40  # etiquetas, remitente, fecha…
-OUTPUT_TOKENS_PER_EMAIL = 190  # resumen + categoría + tareas + razonamiento interno breve
+OUTPUT_TOKENS_PER_EMAIL = 270  # resumen, categoría, tareas, gasto, envío, riesgo y razonamiento breve
 
 
 def price(model: str) -> tuple[float, float]:

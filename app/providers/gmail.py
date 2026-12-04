@@ -14,15 +14,19 @@ from email.utils import formataddr, make_msgid
 
 from pathlib import Path
 
-from .base import (LABEL_NAMES, ProviderError, attachment_content, check_attachments, decode_mime, gmail_label,
-                   guess_mime, iso_date, message_attachments, message_body, split_addresses)
+import re
+
+from .base import (LABEL_NAMES, ProviderError, append_pdf_texts, attachment_content, check_attachments, decode_mime,
+                   gmail_label, guess_mime, header_extras, iso_date, message_attachments, message_body, message_links,
+                   message_pdf_texts, parse_unsubscribe, split_addresses)
 
 IMAP_HOST, IMAP_PORT = "imap.gmail.com", 993
 SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 465
 
 
 class GmailProvider:
-    def __init__(self, address: str, app_password: str, display_name: str = "") -> None:
+    def __init__(self, address: str, app_password: str, display_name: str = "", read_pdfs: bool = True) -> None:
+        self.read_pdfs = read_pdfs
         self.address = address
         self.password = (app_password or "").replace(" ", "")
         self.display_name = display_name
@@ -74,19 +78,25 @@ class GmailProvider:
             uids = uids[-limit:]
             out = []
             for uid in uids:
-                typ, msg_data = conn.uid("fetch", str(uid), "(BODY.PEEK[])")
+                typ, msg_data = conn.uid("fetch", str(uid), "(X-GM-THRID BODY.PEEK[])")
                 if typ != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
                     continue
                 msg = email.message_from_bytes(msg_data[0][1])
+                m = re.search(rb"X-GM-THRID (\d+)", msg_data[0][0] or b"")
+                body = message_body(msg)
+                if self.read_pdfs:
+                    body = append_pdf_texts(body, message_pdf_texts(msg))
                 out.append({
                     "uid": str(uid),
                     "from": decode_mime(msg.get("From")),
                     "to": decode_mime(msg.get("To")),
                     "subject": decode_mime(msg.get("Subject")) or "(sin asunto)",
                     "date": iso_date(msg.get("Date")),
-                    "body": message_body(msg),
-                    "message_id": (msg.get("Message-ID") or "").strip(),
+                    "body": body,
                     "attachments": message_attachments(msg),
+                    "links": message_links(msg),
+                    "thread_id": m.group(1).decode() if m else "",
+                    **header_extras(msg),
                 })
             new_last = max(uids) if uids else last_uid
             return out, new_last, current_validity
@@ -130,6 +140,16 @@ class GmailProvider:
     def download_attachment(self, uid: str, att_id: str, expected_validity: str | None = None,
                             message_id: str = "") -> tuple[str, bytes]:
         return attachment_content(self._fetch_message(uid, expected_validity, message_id), att_id)
+
+    def message_details(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> dict:
+        """Datos extra de un correo recibido antes de la 1.5.0 (enlaces, cabeceras, PDF)."""
+        msg = self._fetch_message(uid, expected_validity, message_id)
+        return {"links": message_links(msg), "attachments": message_attachments(msg),
+                "pdf_texts": message_pdf_texts(msg), **header_extras(msg)}
+
+    def unsubscribe_info(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> dict | None:
+        msg = self._fetch_message(uid, expected_validity, message_id)
+        return parse_unsubscribe(msg.get("List-Unsubscribe"), msg.get("List-Unsubscribe-Post"))
 
     # ---------- acciones en la bandeja ----------
     def apply_actions(self, items: list[dict], expected_validity: str | None) -> dict[str, str]:
@@ -175,7 +195,7 @@ class GmailProvider:
 
     # ---------- enviar ----------
     def send(self, to: str, subject: str, body: str, cc: str = "", html: bool = False,
-             attachments: list | None = None) -> None:
+             attachments: list | None = None) -> str:
         check_attachments(attachments or [], "gmail")
         msg = EmailMessage()
         msg["From"] = formataddr((self.display_name, self.address)) if self.display_name else self.address
@@ -201,3 +221,4 @@ class GmailProvider:
             raise ProviderError("Gmail rechazó el inicio de sesión SMTP. Revisa la contraseña de aplicación.") from e
         except (smtplib.SMTPException, OSError) as e:
             raise ProviderError(f"Error enviando con Gmail: {e}") from e
+        return str(msg["Message-ID"])
