@@ -34,6 +34,21 @@ REPEAT_OPTIONS = {
 }
 
 
+MAX_LINKS = 40
+
+
+def clean_links(links) -> list[dict]:
+    """Enlaces a guardar con el correo: sin repetir, y como máximo MAX_LINKS."""
+    out, seen = [], set()
+    for link in links or []:
+        href = str(link.get("href", "")).strip()[:500]
+        text = str(link.get("text", "")).strip()[:120]
+        if href.lower().startswith(("http://", "https://", "mailto:")) and (href, text) not in seen:
+            seen.add((href, text))
+            out.append({"href": href, "text": text})
+    return out[:MAX_LINKS]
+
+
 def render_template(text: str) -> str:
     """Variables disponibles en asunto/cuerpo de envíos: {fecha} {hora} {dia} {mes} {anio}."""
     now = datetime.now()
@@ -671,11 +686,11 @@ class MailService:
 
     # ------------------------------------------------------------ estafas (phishing)
     def _prepare_new_email(self, e: dict, trusted: set[str]) -> None:
-        """Al recibir: revisión de estafas sin IA (necesita los enlaces, que no se guardan)."""
+        """Al recibir: revisión de estafas sin IA. Los enlaces se guardan (1.6.1) para poder abrirlos."""
         if self.db.settings.get("detect_scams", True):
             e["risk_h"] = phishing.analyze(e, trusted)
             e["risk"] = {"level": e["risk_h"]["level"], "reasons": e["risk_h"]["reasons"]}
-        e.pop("links", None)
+        e["links"] = clean_links(e.get("links"))
 
     def backfill_risk(self) -> int:
         """Correos anteriores a la 1.5.0: revisión de estafas sin IA con lo que se tiene guardado."""
@@ -716,6 +731,24 @@ class MailService:
         if trust_sender and e:
             self.db.add_trusted_sender(sender_address(e.get("from", "")))
 
+    def email_links(self, key: str) -> list[dict]:
+        """Enlaces de un correo. Los recibidos antes de la 1.6.1 no los tienen guardados: se piden una
+        vez al proveedor (si falla, se usan las direcciones web escritas en el texto)."""
+        from .providers.base import links_in_text
+
+        e = self._email(key)
+        if not e:
+            return []
+        if isinstance(e.get("links"), list):
+            return e["links"]
+        try:
+            e, prov, validity = self._email_provider(key)
+            links = clean_links(prov.message_details(e["uid"], validity, e.get("message_id", "")).get("links"))
+        except Exception:  # noqa: BLE001 - sin conexión o correo borrado: lo que haya en el texto
+            return links_in_text(e.get("body", ""))
+        self.db.update_email(key, links=links)
+        return links
+
     def _email(self, key: str) -> dict | None:
         return next((x for x in self.db.emails() if x["key"] == key), None)
 
@@ -729,6 +762,7 @@ class MailService:
         d = prov.message_details(e["uid"], validity, e.get("message_id", ""))
         pdfs = d.pop("pdf_texts", [])
         fields = {k: v for k, v in d.items() if k != "links" and v not in (None, "")}
+        fields["links"] = clean_links(d.get("links"))
         if self.db.settings.get("detect_scams", True) and not (e.get("risk") or {}).get("dismissed"):
             heur = phishing.analyze({**e, **d}, self._trusted())
             fields["risk_h"] = heur

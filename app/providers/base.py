@@ -126,9 +126,12 @@ def outlook_category(category: str) -> str:
 def html_to_text(raw: str) -> str:
     raw = re.sub(r"(?is)<(script|style|head).*?</\1>", " ", raw)
     raw = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>|</li>", "\n", raw)
+    # Etiquetas dentro de una línea (enlaces, negritas…) no separan palabras: «<a>Ana</a>.» -> «Ana.»
+    raw = re.sub(r"(?i)</?(?:a|span|b|strong|i|em|u|font|small|big|sub|sup|mark|abbr)\b[^>]*>", "", raw)
     raw = re.sub(r"<[^>]+>", " ", raw)
     text = html.unescape(raw)
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    text = re.sub(r" ?\n ?", "\n", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
@@ -275,17 +278,28 @@ def message_links(msg: Message, limit: int = 30) -> list[dict]:
             text = payload.decode("utf-8", errors="replace")
         (htmls if ctype == "text/html" else plains).append(text)
     for raw in htmls:
-        for m in re.finditer(r'(?is)<a\b[^>]*?href\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</a>', raw):
-            href = html.unescape(m.group(1)).strip()
-            text = html_to_text(m.group(2))[:120]
-            if href.lower().startswith(("http://", "https://")) and (href, text) not in seen:
-                seen.add((href, text))
-                out.append({"href": href[:500], "text": text})
+        for link in html_links(raw, limit):
+            if (link["href"], link["text"]) not in seen:
+                seen.add((link["href"], link["text"]))
+                out.append(link)
             if len(out) >= limit:
                 return out
     if not htmls:
         out.extend(links_in_text("\n".join(plains), limit))
     return out[:limit]
+
+
+def html_links(raw: str, limit: int = 30) -> list[dict]:
+    """Enlaces <a href> de un HTML [{href, text}]: web (http/https) y de correo (mailto)."""
+    out = []
+    for m in re.finditer(r'(?is)<a\b[^>]*?href\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</a>', raw or ""):
+        href = html.unescape(m.group(1)).strip()
+        text = html_to_text(m.group(2))[:120]
+        if href.lower().startswith(("http://", "https://", "mailto:")):
+            out.append({"href": href[:500], "text": text})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def links_in_text(text: str, limit: int = 30) -> list[dict]:

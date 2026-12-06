@@ -82,7 +82,7 @@ def _check_app_modules() -> str:
     mods = ["app.ui.main_window", "app.uninstaller", "app.ollama_manager", "app.autostart",
             "app.providers.gmail", "app.providers.outlook", "app.updater", "app.mailmerge", "app.backup", "app.ask", "app.security",
             "app.phishing", "app.threads", "app.ui.purchases", "app.ui.cleanup",
-            "app.signature", "app.ui.templates_ui"]
+            "app.signature", "app.ui.templates_ui", "app.ui.links"]
     for m in mods:
         importlib.import_module(m)
     if sys.platform.startswith("win"):

@@ -5,6 +5,16 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.6.1] - 2026-12-06
+### Corregido
+- **Enlaces en los correos**: ahora se pueden abrir con un clic, también los que van en una palabra o frase
+  («haz clic aquí», «el informe»), que antes se perdían. Se ven subrayados en azul y, al pasar el mouse, abajo
+  aparece la dirección real. El botón **🔗 Enlaces** los lista todos.
+- Si el enlace muestra un sitio y lleva a otro, o el correo tiene señales de estafa, se pide confirmación antes de abrirlo.
+- Los enlaces de correo (mailto) abren Redactar con el destinatario listo.
+- En los correos ya recibidos, los enlaces se buscan una vez en Gmail/Outlook al abrirlos.
+- El texto de los correos en HTML ya no deja espacios sueltos al inicio de las líneas ni antes de los puntos.
+
 ## [1.6.0] - 2026-12-04
 ### Agregado
 - **Plantillas de correo**: guarda tus mensajes frecuentes y úsalos desde Redactar o el Envío masivo

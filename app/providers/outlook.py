@@ -15,7 +15,7 @@ import base64
 from pathlib import Path
 
 from .base import (MAX_BODY_CHARS, OUTLOOK_CATEGORY_PREFIX, ProviderError, append_pdf_texts, check_attachments,
-                   extract_pdf_text, guess_mime, html_to_text, is_pdf, links_in_text, outlook_category,
+                   extract_pdf_text, guess_mime, html_links, html_to_text, is_pdf, links_in_text, outlook_category,
                    parse_auth_results, parse_unsubscribe, split_addresses)
 
 PDF_DOWNLOAD_MAX = 5 * 1024 * 1024  # al recibir, solo se leen PDFs de hasta 5 MB
@@ -117,7 +117,9 @@ class OutlookProvider:
                 newest = received
             sender = (m.get("from") or {}).get("emailAddress", {})
             body = (m.get("body") or {}).get("content") or m.get("bodyPreview", "")
+            links = None
             if (m.get("body") or {}).get("contentType") == "html":
+                links = html_links(body)  # antes de pasar a texto, para no perder los enlaces en palabras
                 body = html_to_text(body)
             atts = self._safe_list_attachments(m["id"]) if m.get("hasAttachments") else []
             text = body.strip()[:MAX_BODY_CHARS]
@@ -131,7 +133,7 @@ class OutlookProvider:
                 "date": _utc_to_local(received),
                 "body": text,
                 "attachments": atts,
-                "links": links_in_text(body),
+                "links": links if links else links_in_text(body),
                 "thread_id": m.get("conversationId") or "",
                 **_header_extras(m),
             })
@@ -154,13 +156,16 @@ class OutlookProvider:
         """Datos extra de un correo recibido antes de la 1.5.0 (cabeceras, PDF)."""
         try:
             m = self._request("GET", f"/me/messages/{uid}", params={
-                "$select": "id,conversationId,replyTo,internetMessageId,internetMessageHeaders,hasAttachments"}).json()
+                "$select": "id,conversationId,replyTo,internetMessageId,internetMessageHeaders,hasAttachments,body"}).json()
         except ProviderError as e:
             if "404" in str(e):
                 raise ProviderError("No se encontró el correo en Outlook (¿se movió a otra carpeta o se borró?).") from e
             raise
         atts = self.list_attachments(uid) if m.get("hasAttachments") else []
-        return {"attachments": atts, "pdf_texts": self._pdf_texts(uid, atts), "thread_id": m.get("conversationId") or "",
+        b = m.get("body") or {}
+        links = html_links(b.get("content", "")) if b.get("contentType") == "html" else []
+        return {"links": links or links_in_text(html_to_text(b.get("content", ""))), "attachments": atts,
+                "pdf_texts": self._pdf_texts(uid, atts), "thread_id": m.get("conversationId") or "",
                 **_header_extras(m)}
 
     def unsubscribe_info(self, uid: str, expected_validity: str | None = None, message_id: str = "") -> dict | None:

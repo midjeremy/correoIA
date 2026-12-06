@@ -9,6 +9,7 @@ import customtkinter as ctk
 
 from .. import threads
 from ..database import CATEGORIES, CATEGORY_LABELS
+from . import links as linkmod
 from .common import CAT_COLORS, Toast, account_label, fmt_date, make_tree, run_bg, text_box_set
 
 def _fmt_size(size) -> str:
@@ -134,6 +135,12 @@ class InboxView(ctk.CTkFrame):
         self._att_errors: dict[str, str] = {}
         self.d_body = ctk.CTkTextbox(det, wrap="word")
         self.d_body.grid(row=6, column=0, sticky="nsew", padx=14, pady=(0, 8))
+        self._links_tried: set[str] = set()
+        self._link_tags: list[str] = []
+        tb = self.d_body._textbox
+        tb.tag_configure("link", underline=True)
+        tb.tag_bind("link", "<Enter>", lambda _e: tb.configure(cursor="hand2"))
+        tb.tag_bind("link", "<Leave>", lambda _e: (tb.configure(cursor="xterm"), self.app.set_status("")))
 
         actions = ctk.CTkFrame(det, fg_color="transparent")
         actions.grid(row=7, column=0, sticky="ew", padx=14, pady=(0, 6))
@@ -156,6 +163,9 @@ class InboxView(ctk.CTkFrame):
         self.snooze_btn = ctk.CTkButton(actions2, text="⏰ Posponer", width=10, fg_color="transparent", border_width=1,
                                         text_color=("gray10", "gray90"), command=self.snooze_menu)
         self.snooze_btn.pack(side="left")
+        self.links_btn = ctk.CTkButton(actions3, text="🔗 Enlaces", width=10, fg_color="transparent", border_width=1,
+                                       text_color=("gray10", "gray90"), command=self.links_menu)
+        self.links_btn.pack(side="left")
         ctk.CTkButton(actions2, text="Re-analizar", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.reanalyze).pack(side="right", padx=6)
 
@@ -258,6 +268,7 @@ class InboxView(ctk.CTkFrame):
                              text_color=CAT_COLORS[cat])
         self.d_summary.configure(text=e.get("summary") or "Aún no analizado.")
         text_box_set(self.d_body, e.get("body", ""), readonly=True)
+        self._render_links(e)
         self._render_attachments(e)
 
     # ------------------------------------------------------------ estafas
@@ -332,6 +343,78 @@ class InboxView(ctk.CTkFrame):
         self.refresh()
 
     # ------------------------------------------------------------ adjuntos
+    # ------------------------------------------------------------ enlaces
+    def _render_links(self, e: dict) -> None:
+        """Marca los enlaces en el texto del correo (subrayados y en azul) para abrirlos con un clic."""
+        tb = self.d_body._textbox
+        for tag in self._link_tags:
+            tb.tag_delete(tag)
+        self._link_tags = []
+        tb.tag_remove("link", "1.0", "end")
+        dark = ctk.get_appearance_mode() == "Dark"
+        tb.tag_configure("link", foreground=linkmod.LINK_COLOR[1 if dark else 0])
+        links = e.get("links") if isinstance(e.get("links"), list) else []
+        texts = {x["href"]: x.get("text", "") for x in links}
+        for i, (a, b, href) in enumerate(linkmod.link_spans(e.get("body", ""), links)):
+            tag = f"link{i}"
+            tb.tag_add("link", f"1.0+{a}c", f"1.0+{b}c")
+            tb.tag_add(tag, f"1.0+{a}c", f"1.0+{b}c")
+            tb.tag_bind(tag, "<Button-1>", lambda _ev, h=href: self._open_link(h, texts.get(h, "")))
+            tb.tag_bind(tag, "<Enter>", lambda _ev, h=href: self.app.set_status(f"🔗 {h[:150]}"))
+            self._link_tags.append(tag)
+        tb.tag_raise("link")
+        n = len({h for *_x, h in linkmod.link_spans(e.get("body", ""), links)} | set(texts))
+        self.links_btn.configure(text=f"🔗 Enlaces ({n})" if n else "🔗 Enlaces")
+        if not isinstance(e.get("links"), list) and e["key"] not in self._links_tried:
+            self._load_links(e["key"])  # correo anterior a la 1.6.1: se piden una vez al proveedor
+
+    def _load_links(self, key: str, then=None) -> None:
+        self._links_tried.add(key)
+
+        def done(links):
+            e = self._rows.get(key)
+            if e is None:
+                return
+            e["links"] = links
+            if self._current_key() == key:
+                self._render_links(e)
+            if then:
+                then()
+
+        run_bg(self, lambda: self.app.service.email_links(key), done, lambda _err: None)
+
+    def _open_link(self, href: str, text: str = "") -> str:
+        e = self._rows.get(self._current_key() or "", {})
+        linkmod.open_link(self.app, href, e, text, parent=self)
+        return "break"
+
+    def links_menu(self) -> None:
+        import tkinter as tk
+
+        key = self._current_key()
+        if not key:
+            return
+        e = self._rows.get(key, {})
+        if not isinstance(e.get("links"), list) and key not in self._links_tried:
+            self.app.set_status("Buscando los enlaces del correo…")
+            self._load_links(key, then=self.links_menu)
+            return
+        links = list(e.get("links") or [])
+        hrefs = {x["href"] for x in links}
+        for *_x, href in linkmod.link_spans(e.get("body", ""), links):
+            if href not in hrefs:
+                hrefs.add(href)
+                links.append({"href": href, "text": ""})
+        if not links:
+            Toast(self.app, "Este correo no tiene enlaces.", "info")
+            return
+        menu = tk.Menu(self, tearoff=0)
+        for link in links[:30]:
+            label = linkmod.menu_label(link) + ("   ⚠" if linkmod.deceptive(link) else "")
+            menu.add_command(label=label, command=lambda x=link: self._open_link(x["href"], x.get("text", "")))
+        b = self.links_btn
+        menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
     def _current_key(self) -> str | None:
         sel = self.tree.selection()
         return sel[0] if sel else None

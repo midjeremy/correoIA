@@ -130,6 +130,8 @@ def analyze(email: dict, trusted: set[str] | None = None) -> dict:
     # 4. Enlaces
     links = email.get("links") or []
     for link in links:
+        if not link.get("href", "").lower().startswith(("http://", "https://")):
+            continue  # mailto: no lleva a ningún sitio
         href_dom = _domain(link.get("href", ""))
         text = (link.get("text") or "").strip().lower()
         if not href_dom:

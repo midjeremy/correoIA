@@ -241,7 +241,7 @@ def test_edited_expense_survives_reanalysis_and_manual_category_is_kept(service,
     assert e["category"] == "no_importante" and e["reason"] == "Asignado manualmente"
 
 
-def test_risk_is_checked_on_arrival_and_links_are_not_stored(service, acc, monkeypatch):
+def test_risk_is_checked_on_arrival_and_links_are_stored(service, acc, monkeypatch):
     raw = make_emails(acc["id"], 1, sender="PayPal <x@paypa1.com>")[0]
     raw["links"] = [{"href": "http://1.2.3.4/login", "text": "https://paypal.com"}]
 
@@ -252,7 +252,7 @@ def test_risk_is_checked_on_arrival_and_links_are_not_stored(service, acc, monke
     monkeypatch.setattr(service, "provider", lambda account: Prov())
     service.sync_account(acc)
     e = service.db.emails()[0]
-    assert e["risk"]["level"] == "alto" and "links" not in e
+    assert e["risk"]["level"] == "alto" and e["links"] == raw["links"]  # desde la 1.6.1 se guardan para abrirlos
     service.mark_not_scam(e["key"])
     assert service.db.emails()[0]["risk"]["dismissed"] and "x@paypa1.com" in service.db.trusted_senders()
 

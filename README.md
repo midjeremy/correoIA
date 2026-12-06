@@ -780,3 +780,11 @@ Cada cuenta puede tener su firma: **Configuración → Cuentas de correo → ✍
 - **Texto simple** o **Con formato**: el nombre (primera línea) va en negrita y del color que elijas, el resto en gris, y las páginas web y correos quedan como enlaces. La vista previa muestra cómo se verá.
 - Se agrega al enviar, al final del mensaje (antes del texto citado si es una respuesta). En cada correo puedes desmarcar **✍ Agregar firma**.
 - Funciona en Redactar, en los envíos programados y en el Envío masivo (casilla junto a *Desde*).
+
+## 30. Enlaces en los correos
+
+En la bandeja, los enlaces del correo se ven **subrayados en azul**: haz clic para abrirlos en tu navegador. Al pasar el mouse, la barra de abajo muestra la dirección real.
+- Funciona con direcciones escritas (`www.sitio.cl`) y con palabras que llevan un enlace («haz clic aquí»).
+- **🔗 Enlaces** muestra la lista de todos los enlaces del correo, con el sitio al que lleva cada uno (⚠ si el texto muestra un sitio y lleva a otro).
+- Si el enlace engaña o el correo tiene señales de estafa, CorreoIA pregunta antes de abrirlo.
+- Un enlace a un correo (mailto) abre Redactar con ese destinatario.
