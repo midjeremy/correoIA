@@ -5,6 +5,16 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.7.1] - 2026-12-07
+### Corregido
+- **Barras de desplazamiento**: ya no deforman la vista.
+  - En los cuadros de texto (mensaje del correo, Redactar…) la barra queda fija: antes aparecía y desaparecía
+    sola, el texto se angostaba y saltaba, y a veces parpadeaba sin parar.
+  - El botón de la barra solo se muestra cuando hay algo que desplazar.
+  - En los paneles largos (Configuración, Envío masivo, Uso de IA, Resumen diario) la rueda del mouse avanza en
+    pasos parejos, sin pasarse de los bordes y redibujando todo de una vez (sin imagen cortada).
+  - Si el contenido de un panel se achica, vuelve arriba en vez de quedar desplazado con un espacio vacío.
+
 ## [1.7.0] - 2026-12-06
 ### Agregado
 - **Mejorar con IA** en Redactar y en el Envío masivo: corregir ortografía, hacerlo más formal, más cordial,
