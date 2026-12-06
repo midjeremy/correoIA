@@ -788,3 +788,13 @@ En la bandeja, los enlaces del correo se ven **subrayados en azul**: haz clic pa
 - **🔗 Enlaces** muestra la lista de todos los enlaces del correo, con el sitio al que lleva cada uno (⚠ si el texto muestra un sitio y lleva a otro).
 - Si el enlace engaña o el correo tiene señales de estafa, CorreoIA pregunta antes de abrirlo.
 - Un enlace a un correo (mailto) abre Redactar con ese destinatario.
+
+## 31. Mejorar mi texto con IA
+
+En **Redactar** (y en el **Envío masivo**), el botón **✦ Mejorar con IA** abre una ventana con estas opciones:
+**✓ Corregir ortografía**, **👔 Más formal**, **😊 Más cordial**, **✂ Más corto**, **🧩 Más claro** y **🌐 Traducir al inglés**, o escribe tu propia indicación («agrega que pagaré el viernes»).
+- Verás la versión nueva antes de usarla: puedes editarla, aplicar otra mejora encima o **↺ Volver al original**.
+- Si seleccionas una parte del mensaje, solo se mejora esa parte. Si es una respuesta, el correo citado no se toca.
+- Las variables como `{nombre}` se conservan; si la IA quita alguna, te avisa.
+- **Ctrl+Z** en el mensaje deshace el cambio.
+- Necesita IA (Claude u Ollama). Con Claude Haiku, mejorar un correo normal cuesta menos de un centavo de dólar y queda registrado en **Uso de IA**.

@@ -186,6 +186,28 @@ class MailService:
             self.check_budget_warnings()
         return text
 
+    # ------------------------------------------------------------ mejorar mi texto
+    def improve_text(self, text: str, action: str = "corregir", instruction: str = "") -> dict:
+        """{text, missing}: texto mejorado por la IA y variables {…} del original que ya no aparecen."""
+        from .ai import MAX_IMPROVE_CHARS
+
+        if not text.strip():
+            raise AIError("Escribe primero el texto que quieres mejorar.")
+        if len(text) > MAX_IMPROVE_CHARS:
+            raise AIError(f"El texto es muy largo para mejorarlo de una vez (máximo {MAX_IMPROVE_CHARS:,} caracteres). "
+                          "Selecciona una parte y mejórala por partes.".replace(",", "."))
+        an = self.analyzer()
+        if not an.uses_ai:
+            raise AIError("Para mejorar textos hace falta IA: elige Claude u Ollama en Configuración.")
+        if self._paid_ai_blocked(an):
+            raise AIError("Alcanzaste el presupuesto mensual de IA. Súbelo en 'Uso de IA' para seguir.")
+        out = an.improve_text(text, action, instruction)
+        if an.provider == "claude":
+            self.check_budget_warnings()
+        before = {m.group(0) for m in mailmerge.PLACEHOLDER_RE.finditer(text)}
+        missing = sorted(v for v in before if v not in out)
+        return {"text": out, "missing": missing}
+
     # ------------------------------------------------------------ adjuntos de envíos programados
     def store_job_attachments(self, paths: list) -> list[str]:
         """Copia los adjuntos a la carpeta de la app para que sigan disponibles a la hora del envío."""

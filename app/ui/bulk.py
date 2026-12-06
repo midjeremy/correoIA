@@ -9,6 +9,7 @@ import customtkinter as ctk
 
 from .. import mailmerge as mm
 from .. import signature as sigmod
+from .improve_dialog import open_improve
 from .templates_ui import fill_template, save_as_template, templates_menu
 from .common import Toast, account_label, fmt_date, make_tree, run_bg, text_box_get, text_box_set
 
@@ -74,6 +75,8 @@ class BulkView(ctk.CTkScrollableFrame):
         self.tpl_btn = ctk.CTkButton(row, text="📄  Plantillas ▾", width=150, fg_color="transparent", border_width=1,
                                      text_color=("gray10", "gray90"), command=self.templates)
         self.tpl_btn.pack(side="right")
+        ctk.CTkButton(row, text="✦  Mejorar con IA", width=150, fg_color="#7048e8", hover_color="#5f3dc4",
+                      command=lambda: open_improve(self.app, self.body, self.update_preview)).pack(side="right", padx=8)
         self.sig_check = ctk.CTkCheckBox(row, text="✍ Agregar firma", state="disabled")
         self.sig_check.pack(side="left", padx=16)
         row = ctk.CTkFrame(box, fg_color="transparent")
@@ -83,7 +86,7 @@ class BulkView(ctk.CTkScrollableFrame):
         self.subject.pack(side="left", fill="x", expand=True)
         self.vars_box = ctk.CTkFrame(box, fg_color="transparent")
         self.vars_box.pack(fill="x", padx=12, pady=(6, 2))
-        self.body = ctk.CTkTextbox(box, height=170, wrap="word")
+        self.body = ctk.CTkTextbox(box, height=170, wrap="word", undo=True)
         self.body.pack(fill="x", padx=12, pady=4)
         text_box_set(self.body, "Hola {nombre}:\n\nTe recordamos que tienes un pago pendiente de {monto}, "
                                 "con vencimiento el {vencimiento}.\n\nSaludos.")

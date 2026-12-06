@@ -5,6 +5,15 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.7.0] - 2026-12-06
+### Agregado
+- **Mejorar con IA** en Redactar y en el Envío masivo: corregir ortografía, hacerlo más formal, más cordial,
+  más corto, más claro, traducirlo al inglés o seguir una indicación propia («agrega que pagaré el viernes»).
+  Muestra la versión nueva para revisarla o editarla antes de usarla, y se pueden encadenar mejoras.
+- Si seleccionas una parte del mensaje, solo mejora esa parte. En una respuesta no toca el correo citado.
+- Conserva las variables como `{nombre}` (avisa si la IA quitó alguna). Ctrl+Z deshace el cambio.
+- Usa la IA configurada (Claude u Ollama), respeta el presupuesto mensual y queda en «Uso de IA».
+
 ## [1.6.1] - 2026-12-06
 ### Corregido
 - **Enlaces en los correos**: ahora se pueden abrir con un clic, también los que van en una palabra o frase

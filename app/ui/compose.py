@@ -10,6 +10,7 @@ from ..services import REPEAT_OPTIONS, first_future_run
 from ..providers.base import ATTACH_LIMITS_MB, ProviderError, check_attachments
 from .. import signature as sigmod
 from .common import Toast, account_label, run_bg, text_box_get, text_box_set
+from .improve_dialog import open_improve
 from .templates_ui import SignatureDialog, fill_template, save_as_template, templates_menu
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -24,9 +25,13 @@ class ComposeView(ctk.CTkFrame):
 
         ctk.CTkLabel(self, text="Redactar", font=ctk.CTkFont(size=24, weight="bold")).grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
-        self.tpl_btn = ctk.CTkButton(self, text="📄  Plantillas ▾", width=150, fg_color="transparent", border_width=1,
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.grid(row=0, column=1, sticky="e", pady=(0, 12))
+        ctk.CTkButton(head, text="✦  Mejorar con IA", width=150, fg_color="#7048e8", hover_color="#5f3dc4",
+                      command=self.improve).pack(side="left", padx=(0, 8))
+        self.tpl_btn = ctk.CTkButton(head, text="📄  Plantillas ▾", width=150, fg_color="transparent", border_width=1,
                                      text_color=("gray10", "gray90"), command=self.templates)
-        self.tpl_btn.grid(row=0, column=1, sticky="e", pady=(0, 12))
+        self.tpl_btn.pack(side="left")
 
         def label(row, text):
             ctk.CTkLabel(self, text=text, anchor="w", width=90).grid(row=row, column=0, sticky="nw", pady=6)
@@ -56,7 +61,7 @@ class ComposeView(ctk.CTkFrame):
         ctk.CTkLabel(self, text="Variables: {fecha} {hora} {dia} {mes} {anio}  — se reemplazan al enviar.",
                      text_color=("gray35", "gray65"), anchor="w").grid(row=5, column=1, sticky="w")
         label(6, "Mensaje")
-        self.body = ctk.CTkTextbox(self, wrap="word")
+        self.body = ctk.CTkTextbox(self, wrap="word", undo=True)
         self.body.grid(row=6, column=1, sticky="nsew", pady=6)
 
         opts = ctk.CTkFrame(self, fg_color="transparent")
@@ -134,6 +139,10 @@ class ComposeView(ctk.CTkFrame):
             Toast(self.app, "Primero agrega una cuenta en Configuración.", "error")
             return
         SignatureDialog(self.app, acc, on_saved=lambda: self._update_signature(reset=True))
+
+    # ------------------------------------------------------------ mejorar con IA
+    def improve(self) -> None:
+        open_improve(self.app, self.body)
 
     # ------------------------------------------------------------ plantillas
     def templates(self) -> None:

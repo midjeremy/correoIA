@@ -139,5 +139,9 @@ def text_box_set(box: ctk.CTkTextbox, value: str, readonly: bool = False) -> Non
     box.configure(state="normal")
     box.delete("1.0", tk.END)
     box.insert("1.0", value)
+    try:
+        box._textbox.edit_reset()  # Ctrl+Z no debe borrar un texto puesto por la app
+    except (AttributeError, tk.TclError):
+        pass
     if readonly:
         box.configure(state="disabled")

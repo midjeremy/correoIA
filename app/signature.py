@@ -35,7 +35,8 @@ def has_signature(account: dict | None) -> bool:
     return bool(account and clean(account.get("signature"))["text"].strip())
 
 
-def _split_quote(body: str) -> tuple[str, str]:
+def split_quote(body: str) -> tuple[str, str]:
+    """(texto propio, correo citado) de un mensaje de Redactar."""
     m = QUOTE_RE.search(body)
     if not m:
         return body.rstrip(), ""
@@ -78,7 +79,7 @@ def apply(body: str, sig: dict | None) -> tuple[str, str | None]:
     sig = clean(sig)
     if not sig["text"].strip():
         return body, None
-    main, quote = _split_quote(body or "")
+    main, quote = split_quote(body or "")
     plain = (main + "\n\n" if main.strip() else "") + sig["text"]
     if quote:
         plain += "\n\n\n" + quote
