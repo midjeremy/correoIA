@@ -27,6 +27,8 @@ class AutomationsView(ctk.CTkFrame):
                       command=self.delete).pack(side="right")
         ctk.CTkButton(bar, text="Pausar / Reanudar", width=140, command=self.toggle).pack(side="right", padx=6)
         ctk.CTkButton(bar, text="+ Nuevo", width=90, command=lambda: app.show("compose")).pack(side="right")
+        ctk.CTkButton(bar, text="⚡ Reglas propias…", width=150, fg_color="#7048e8", hover_color="#5f3dc4",
+                      command=self.open_rules).pack(side="right", padx=(0, 16))
 
         self.jobs = make_tree(self, {
             "state": ("Estado", 90), "next": ("Próximo envío", 140), "repeat": ("Repetición", 150),
@@ -47,6 +49,11 @@ class AutomationsView(ctk.CTkFrame):
         })
         self.log.container.grid(row=5, column=0, sticky="nsew")
         self.log.tag_configure("fail", foreground="#e5484d")
+
+    def open_rules(self) -> None:
+        from .rules_ui import RulesDialog
+
+        RulesDialog(self.app)
 
     def refresh(self) -> None:
         db = self.app.service.db

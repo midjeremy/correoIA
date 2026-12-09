@@ -163,7 +163,7 @@ def test_clean_expense_and_shipment():
     x = clean_expense({"is_expense": True, "company": "Entel", "amount": 25990, "amount_text": "$25.990",
                        "currency": "clp", "date": "2026-12-15", "kind": "boleta", "status": "por_pagar"})
     assert x == {"company": "Entel", "amount": 25990.0, "amount_text": "$25.990", "currency": "CLP",
-                 "date": "2026-12-15", "kind": "boleta", "status": "por_pagar"}
+                 "date": "2026-12-15", "kind": "boleta", "status": "por_pagar", "due_date": ""}
     assert clean_expense({"is_expense": True, "company": "", "amount": 0}) is None
     s = clean_shipment({"is_shipment": True, "store": "Falabella", "carrier": "Chilexpress", "tracking": " 123 456 ",
                         "status": "volando", "eta": "mañana"})

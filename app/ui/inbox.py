@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 import customtkinter as ctk
 
+from .. import search as searchmod
 from .. import threads
 from ..database import CATEGORIES, CATEGORY_LABELS
 from . import links as linkmod
@@ -77,8 +78,10 @@ class InboxView(ctk.CTkFrame):
         ctk.CTkCheckBox(head, text="💬 Agrupar conversaciones", variable=self.threads_var,
                         command=self._toggle_threads).pack(side="right", padx=12)
 
-        bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        bar = ctk.CTkFrame(top, fg_color="transparent")
+        bar.pack(fill="x")
         ctk.CTkLabel(bar, text="Categoría:").pack(side="left")
         self.cat_var = ctk.StringVar(value="Todas")
         ctk.CTkSegmentedButton(bar, values=list(FILTERS), variable=self.cat_var,
@@ -88,9 +91,36 @@ class InboxView(ctk.CTkFrame):
         self.acc_menu = ctk.CTkOptionMenu(bar, variable=self.acc_var, values=["Todas"], width=200,
                                           command=lambda _v: self.refresh())
         self.acc_menu.pack(side="left", padx=6)
-        self.search = ctk.CTkEntry(bar, placeholder_text="Buscar…", width=160)
-        self.search.pack(side="right")
+        # Búsqueda (siempre visible) y filtros avanzados (se muestran con «⚙ Filtros»)
+        bar2 = ctk.CTkFrame(top, fg_color="transparent")
+        bar2.pack(fill="x", pady=(8, 0))
+        self.search = ctk.CTkEntry(bar2, placeholder_text="🔍 Buscar en asunto, remitente, resumen o adjuntos…", width=360)
+        self.search.pack(side="left")
         self.search.bind("<KeyRelease>", lambda _e: self.refresh())
+        self.filters_btn = ctk.CTkButton(bar2, text="⚙ Filtros", width=10, fg_color="transparent", border_width=1,
+                                         text_color=("gray10", "gray90"), command=self.toggle_filters)
+        self.filters_btn.pack(side="left", padx=(8, 0))
+        self.saved_btn = ctk.CTkButton(bar2, text="★ Búsquedas guardadas ▾", width=10, fg_color="transparent",
+                                       border_width=1, text_color=("gray10", "gray90"), command=self.saved_menu)
+        self.saved_btn.pack(side="left", padx=(8, 0))
+        self.filters = ctk.CTkFrame(top, corner_radius=10)
+        fl = self.filters
+        self.f_sender = ctk.CTkEntry(fl, placeholder_text="De (nombre o correo)", width=170)
+        self.f_from = ctk.CTkEntry(fl, placeholder_text="Desde dd/mm/aaaa", width=125)
+        self.f_to = ctk.CTkEntry(fl, placeholder_text="Hasta dd/mm/aaaa", width=125)
+        for w in (self.f_sender, self.f_from, self.f_to):
+            w.pack(side="left", padx=(10, 0), pady=8)
+            w.bind("<KeyRelease>", lambda _e: self.refresh())
+        self.f_atts = ctk.BooleanVar(value=False)
+        self.f_unread = ctk.BooleanVar(value=False)
+        self.f_body = ctk.BooleanVar(value=False)
+        for text, var in (("📎 Con adjuntos", self.f_atts), ("Sin abrir", self.f_unread),
+                          ("Buscar en el texto", self.f_body)):
+            ctk.CTkCheckBox(fl, text=text, variable=var, command=self.refresh).pack(side="left", padx=(12, 0))
+        ctk.CTkButton(fl, text="★ Guardar", width=10, command=self.save_search).pack(side="right", padx=10)
+        ctk.CTkButton(fl, text="Limpiar", width=10, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.clear_filters).pack(side="right")
+        self._filters_shown = False
 
         self.tree = make_tree(self, {
             "cat": ("Categoría", 110), "date": ("Fecha", 120), "from": ("De", 170), "subject": ("Asunto", 260),
@@ -99,6 +129,7 @@ class InboxView(ctk.CTkFrame):
         for c in (*CATEGORIES, None):
             self.tree.tag_configure(str(c), foreground=CAT_COLORS[c])
         self.tree.tag_configure("risk", foreground=RISK_COLOR)
+        self._style_unread()
         self.tree.bind("<<TreeviewSelect>>", lambda _e: self.show_selected())
 
         # Detalle
@@ -147,7 +178,14 @@ class InboxView(ctk.CTkFrame):
         actions2 = ctk.CTkFrame(det, fg_color="transparent")
         actions2.grid(row=8, column=0, sticky="ew", padx=14, pady=(0, 6))
         actions3 = ctk.CTkFrame(det, fg_color="transparent")
-        actions3.grid(row=9, column=0, sticky="ew", padx=14, pady=(0, 12))
+        actions3.grid(row=9, column=0, sticky="ew", padx=14, pady=(0, 6))
+        actions4 = ctk.CTkFrame(det, fg_color="transparent")
+        actions4.grid(row=10, column=0, sticky="ew", padx=14, pady=(0, 12))
+        self.quick_btn = ctk.CTkButton(actions4, text="💬 Respuesta rápida ▾", width=10, fg_color="transparent",
+                                       border_width=1, text_color=("gray10", "gray90"), command=self.quick_menu)
+        self.quick_btn.pack(side="left")
+        ctk.CTkButton(actions4, text="⚡ Crear regla", width=10, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self.new_rule).pack(side="left", padx=6)
         ctk.CTkLabel(actions, text="Mover a:").pack(side="left")
         for c in CATEGORIES:
             ctk.CTkButton(actions, text=CATEGORY_LABELS[c], width=10, fg_color=CAT_COLORS[c],
@@ -184,10 +222,10 @@ class InboxView(ctk.CTkFrame):
             emails = sorted((e for e in emails if _snoozed(e, now)), key=lambda e: e["snoozed_until"])
         else:
             emails = [e for e in emails if not _snoozed(e, now)]
-        q = self.search.get().strip().lower()
-        if q:
-            emails = [e for e in emails if q in f'{e["subject"]} {e["from"]} {e.get("summary", "")} '
-                      f'{" ".join(a.get("name", "") for a in e.get("attachments") or [])}'.lower()]
+        flt = self.current_filters()
+        if not searchmod.is_empty(flt):
+            emails = [e for e in emails if searchmod.matches(e, flt, db.body)]
+        self._update_filters_btn(flt)
 
         selected = set(self.tree.selection())
         opened = {k for k in self.tree.get_children() if self.tree.item(k, "open")}
@@ -215,7 +253,8 @@ class InboxView(ctk.CTkFrame):
 
     def _insert_row(self, parent: str, e: dict, count: int = 1) -> None:
         self._rows[e["key"]] = e
-        tags = (str(e.get("category")),) + (("risk",) if (e.get("risk") or {}).get("level") == "alto" else ())
+        tags = (str(e.get("category")),) + (("risk",) if (e.get("risk") or {}).get("level") == "alto" else ()) \
+            + (("unread",) if e.get("opened") is False else ())
         self.tree.insert(parent, "end", iid=e["key"], tags=tags, values=(
             CATEGORY_LABELS.get(e.get("category")), fmt_date(e["date"]), e["from"][:60],
             ("↳ " if parent else "") + _subject(e, count)))
@@ -227,7 +266,7 @@ class InboxView(ctk.CTkFrame):
     def select(self, key: str) -> None:
         self.cat_var.set("Todas")
         self.acc_var.set("Todas")
-        self.search.delete(0, "end")
+        self._set_filters(searchmod.empty())
         self.refresh()
         if key in self._rows:
             parent = self.tree.parent(key)
@@ -235,6 +274,150 @@ class InboxView(ctk.CTkFrame):
                 self.tree.item(parent, open=True)
             self.tree.selection_set(key)
             self.tree.see(key)
+
+    # ------------------------------------------------------------ respuestas rápidas
+    def quick_menu(self) -> None:
+        import tkinter as tk
+
+        key = self._current_key()
+        if not key:
+            Toast(self.app, "Primero elige un correo.", "info")
+            return
+        e = self._rows.get(key)
+        menu = tk.Menu(self, tearoff=0)
+        for q in self.app.service.quick_replies():
+            label = q["text"] if len(q["text"]) <= 70 else q["text"][:67] + "…"
+            menu.add_command(label=label, command=lambda t=q["text"]: self._quick_reply(e, t))
+        menu.add_separator()
+        menu.add_command(label="✦ Sugerir respuestas con IA…", command=lambda: self._suggest_quick(e))
+        menu.add_command(label="Editar respuestas rápidas…", command=lambda: QuickRepliesDialog(self.app))
+        b = self.quick_btn
+        menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() - 10 - 24 * (len(self.app.service.db.quick_replies()) + 3))
+
+    def _quick_reply(self, e: dict, text: str) -> None:
+        """Abre Redactar con la respuesta escrita: la revisas y envías tú."""
+        self.app.compose_reply({**e, "body": self.app.service.db.body(e["key"]) or e.get("body", "")}, text)
+
+    def _suggest_quick(self, e: dict) -> None:
+        import tkinter as tk
+
+        self.app.set_status("✦ Pidiendo sugerencias de respuesta a la IA…")
+
+        def done(options):
+            self.app.set_status("")
+            menu = tk.Menu(self, tearoff=0)
+            for t in options:
+                label = t if len(t) <= 90 else t[:87] + "…"
+                menu.add_command(label="✦ " + label, command=lambda x=t: self._quick_reply(e, x))
+            b = self.quick_btn
+            menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() - 10 - 24 * len(options))
+
+        def fail(err):
+            self.app.set_status("")
+            Toast(self.app, str(err), "error", 8000)
+
+        run_bg(self, lambda: self.app.service.suggest_quick_replies(e["key"]), done, fail)
+
+    # ------------------------------------------------------------ reglas propias
+    def new_rule(self) -> None:
+        from .rules_ui import RuleEditor, preset_from_email
+
+        key = self._current_key()
+        e = self._rows.get(key) if key else None
+        RuleEditor(self.app, preset=preset_from_email(e) if e else None)
+
+    # ------------------------------------------------------------ búsqueda avanzada
+    def _style_unread(self) -> None:
+        from . import appearance
+
+        self.tree.tag_configure("unread", font=("Segoe UI", max(8, round(10 * appearance.scale())), "bold"))
+
+    def current_filters(self) -> dict:
+        return searchmod.normalize({
+            "text": self.search.get(), "sender": self.f_sender.get(), "date_from": self.f_from.get(),
+            "date_to": self.f_to.get(), "attachments": self.f_atts.get(), "unread": self.f_unread.get(),
+            "in_body": self.f_body.get()})
+
+    def _set_filters(self, f: dict) -> None:
+        f = searchmod.normalize(f)
+        for entry, value in ((self.search, f["text"]), (self.f_sender, f["sender"]),
+                             (self.f_from, f["date_from"]), (self.f_to, f["date_to"])):
+            entry.delete(0, "end")
+            if value:
+                entry.insert(0, value)
+        self.f_atts.set(f["attachments"])
+        self.f_unread.set(f["unread"])
+        self.f_body.set(f["in_body"])
+        advanced = any(f[k] for k in ("sender", "date_from", "date_to", "attachments", "unread", "in_body"))
+        if advanced and not self._filters_shown:
+            self.toggle_filters()
+
+    def _update_filters_btn(self, f: dict) -> None:
+        n = sum(1 for k in ("sender", "date_from", "date_to", "attachments", "unread") if f[k])
+        self.filters_btn.configure(text=f"⚙ Filtros ({n})" if n else "⚙ Filtros")
+
+    def toggle_filters(self) -> None:
+        self._filters_shown = not self._filters_shown
+        if self._filters_shown:
+            self.filters.pack(fill="x", pady=(6, 0))
+        else:
+            self.filters.pack_forget()
+
+    def clear_filters(self) -> None:
+        self._set_filters(searchmod.empty())
+        self.refresh()
+
+    def save_search(self) -> None:
+        f = self.current_filters()
+        if searchmod.is_empty(f):
+            Toast(self.app, "Primero escribe algo en la búsqueda o elige un filtro.", "info")
+            return
+        dlg = ctk.CTkInputDialog(title="Guardar búsqueda", text=f"Nombre para «{searchmod.describe(f)}»:")
+        name = dlg.get_input()
+        if not name:
+            return
+        db = self.app.service.db
+        try:
+            db.set_setting("saved_searches", searchmod.add_saved(db.settings, name, f))
+        except ValueError as e:
+            Toast(self.app, str(e), "error")
+            return
+        Toast(self.app, f"Búsqueda «{name.strip()}» guardada. Está en «★ Guardadas».", "ok")
+
+    def apply_saved(self, name: str) -> None:
+        item = next((s for s in searchmod.saved(self.app.service.db.settings) if s["name"] == name), None)
+        if item:
+            self._set_filters(item["filters"])
+            self.refresh()
+
+    def saved_menu(self) -> None:
+        import tkinter as tk
+
+        db = self.app.service.db
+        items = searchmod.saved(db.settings)
+        menu = tk.Menu(self, tearoff=0)
+        if not items:
+            menu.add_command(label="No hay búsquedas guardadas (usa ⚙ Filtros → ★ Guardar búsqueda)", state="disabled")
+        for it in items:
+            menu.add_command(label=f'{it["name"]}   ·   {searchmod.describe(it["filters"])}',
+                             command=lambda n=it["name"]: self.apply_saved(n))
+        if items:
+            sub = tk.Menu(menu, tearoff=0)
+            for it in items:
+                sub.add_command(label=it["name"], command=lambda n=it["name"]: (
+                    db.set_setting("saved_searches", searchmod.remove_saved(db.settings, n)),
+                    Toast(self.app, f"Se eliminó «{n}».", "ok")))
+            menu.add_separator()
+            menu.add_cascade(label="Eliminar", menu=sub)
+        b = self.saved_btn
+        menu.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def show_search(self, text: str) -> None:
+        """Muestra la bandeja filtrada por un texto (p. ej. un remitente desde el Panel)."""
+        self.cat_var.set("Todas")
+        self.acc_var.set("Todas")
+        self._set_filters({**searchmod.empty(), "text": text})
+        self.refresh()
 
     def show_selected(self) -> None:
         sel = self.tree.selection()
@@ -263,6 +446,11 @@ class InboxView(ctk.CTkFrame):
         if e.get("resurfaced"):
             self.app.service.db.update_email(e["key"], resurfaced="")
             e["resurfaced"] = ""
+        if e.get("opened") is False:
+            self.app.service.db.update_email(e["key"], opened=True)
+            e["opened"] = True
+            tags = tuple(t for t in self.tree.item(e["key"], "tags") if t != "unread")
+            self.tree.item(e["key"], tags=tags)
         cat = e.get("category")
         self.d_cat.configure(text=f'● {CATEGORY_LABELS.get(cat)}' + (f'  —  {e["reason"]}' if e.get("reason") else ""),
                              text_color=CAT_COLORS[cat])
@@ -700,3 +888,50 @@ class InboxView(ctk.CTkFrame):
             return
         e = self._rows[sel[0]]
         self.app.compose_reply(e)
+
+
+class QuickRepliesDialog(ctk.CTkToplevel):
+    """Editar la lista de respuestas rápidas."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.title("Respuestas rápidas")
+        self.geometry("640x480")
+        self.transient(app)
+        self.after(150, self.grab_set)
+        ctk.CTkLabel(self, text="💬 Respuestas rápidas", font=ctk.CTkFont(size=18, weight="bold")).pack(
+            anchor="w", padx=16, pady=(14, 2))
+        ctk.CTkLabel(self, text="Al elegir una, se abre Redactar con el texto listo para revisar y enviar.",
+                     text_color=("gray35", "gray65"), anchor="w").pack(fill="x", padx=16)
+        row = ctk.CTkFrame(self, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=10)
+        self.new = ctk.CTkEntry(row, placeholder_text="Escribe una respuesta nueva…")
+        self.new.pack(side="left", fill="x", expand=True)
+        self.new.bind("<Return>", lambda _e: self.add())
+        ctk.CTkButton(row, text="Agregar", width=90, command=self.add).pack(side="left", padx=(8, 0))
+        self.list = ctk.CTkScrollableFrame(self)
+        self.list.pack(fill="both", expand=True, padx=16, pady=(0, 14))
+        self.render()
+
+    def render(self) -> None:
+        for w in self.list.winfo_children():
+            w.destroy()
+        for q in self.app.service.quick_replies():
+            r = ctk.CTkFrame(self.list, fg_color=("gray88", "gray19"), corner_radius=8)
+            r.pack(fill="x", pady=2)
+            ctk.CTkLabel(r, text=q["text"], anchor="w", justify="left", wraplength=470).pack(side="left", padx=10, pady=6)
+            ctk.CTkButton(r, text="✕", width=30, fg_color="transparent", text_color=("gray10", "gray90"),
+                          command=lambda qid=q["id"]: (self.app.service.db.remove_quick_reply(qid), self.render())
+                          ).pack(side="right", padx=6)
+
+    def add(self) -> None:
+        text = self.new.get().strip()
+        if not text:
+            return
+        if len(text) > 500:
+            Toast(self, "La respuesta es muy larga (máximo 500 caracteres).", "error")
+            return
+        self.app.service.db.add_quick_reply(text)
+        self.new.delete(0, "end")
+        self.render()

@@ -12,6 +12,7 @@ from .. import security
 from ..services import MailService
 from ..tray import TrayIcon, make_icon_image
 from ..version import __version__
+from . import appearance
 from .automations import AutomationsView
 from .common import Toast, run_bg, start_ui_pump, style_treeview
 from .bulk import BulkView
@@ -42,11 +43,11 @@ NAV = [
 ]
 
 
+
 class MainWindow(ctk.CTk):
     def __init__(self, start_minimized: bool = False, just_updated: bool = False):
         self.service = MailService()
-        ctk.set_appearance_mode(self.service.db.settings.get("theme", "dark"))
-        ctk.set_default_color_theme("blue")
+        appearance.apply_startup(self.service.db.settings)
         super().__init__()
         self.title(f"CorreoIA {__version__} — Gmail y Outlook con resúmenes inteligentes")
         self.geometry("1280x800")
@@ -156,8 +157,12 @@ class MainWindow(ctk.CTk):
         if self.current:
             self.views[self.current].refresh()
 
+    def accent_color(self) -> str:
+        return appearance.accent_color()
+
     def apply_theme(self) -> None:
         style_treeview(self)
+        self.views["inbox"]._style_unread()
         self.refresh_all()
 
     def set_status(self, text: str) -> None:
@@ -432,6 +437,27 @@ class MainWindow(ctk.CTk):
                 self._notify(msg, "Envío masivo terminado")
             if self.current in ("bulk", "automations", "dashboard"):
                 self.refresh_all()
+        elif kind == "expenses_due":
+            first = data[0]
+            when = ("venció" if first["days_left"] < 0 else "vence hoy" if first["days_left"] == 0
+                    else f'vence en {first["days_left"]} día{"s" if first["days_left"] != 1 else ""}')
+            msg = f'💳 {first["company"]} {when}' + (f" (y {len(data) - 1} cuenta(s) más)" if len(data) > 1 else "") + \
+                  ". Míralo en Gastos y envíos."
+            Toast(self, msg, "info", 10000)
+            self._notify(msg, "Cuenta por pagar")
+            if self.current == "purchases":
+                self.refresh_all()
+        elif kind == "rule_notify":
+            first = data[0]
+            msg = f'Regla «{first["rule"]}»: llegó «{first["subject"][:60]}»' + \
+                  (f" y {len(data) - 1} más" if len(data) > 1 else "") + "."
+            Toast(self, msg, "info", 9000)
+            self._notify(msg, "⚡ Regla propia")
+        elif kind == "auto_backup":
+            if data.get("error"):
+                Toast(self, f'No se pudo hacer el respaldo automático: {data["error"]}', "error", 10000)
+            if self.current == "settings":
+                self.views["settings"]._render_auto_backup()
         elif kind == "digest":
             n = len(data["important"])
             msg = (f"Tu resumen del día está listo: {n} correo{'s' if n != 1 else ''} importante{'s' if n != 1 else ''}."

@@ -408,6 +408,9 @@ app/backup.py              respaldo .correoia (secretos cifrados con contraseña
 app/ask.py                 preguntar a tus correos: elegir los correos relevantes
 app/phishing.py            detector de estafas sin IA (marcas suplantadas, enlaces engañosos, adjuntos)
 app/threads.py             agrupar correos por conversación
+app/stats.py               estadísticas del Panel (horas, días, remitentes, tiempo de respuesta)
+app/search.py              búsqueda avanzada y búsquedas guardadas
+app/rules.py               reglas automáticas propias
 app/selftest.py            autoprueba del ejecutable (la usa GitHub Actions tras compilar)
 tests/                     pruebas automáticas (pytest)
 app/uninstaller.py         desinstalación desde la app (CorreoIA y, opcionalmente, Ollama)
@@ -417,6 +420,7 @@ app/ui/                    interfaz (CustomTkinter + matplotlib)
   dashboard.py  inbox.py  compose.py  automations.py  usage.py  settings.py  ai_settings.py
   uninstall.py  update_dialog.py  reply_dialog.py  digest.py  bulk.py  tasks.py  ask_view.py
   lock.py  backup_dialogs.py  purchases.py (gastos y envíos)  cleanup.py (limpieza)
+  appearance.py (tema, tamaño, acento)  rules_ui.py (reglas propias)
 CHANGELOG.md               historial de versiones (sus notas se publican en cada Release)
 .github/workflows/         compilación automática del .exe en GitHub Actions
 ```
@@ -798,3 +802,55 @@ En **Redactar** (y en el **Envío masivo**), el botón **✦ Mejorar con IA** ab
 - Las variables como `{nombre}` se conservan; si la IA quita alguna, te avisa.
 - **Ctrl+Z** en el mensaje deshace el cambio.
 - Necesita IA (Claude u Ollama). Con Claude Haiku, mejorar un correo normal cuesta menos de un centavo de dólar y queda registrado en **Uso de IA**.
+
+## 32. Panel de estadísticas
+
+El **📊 Panel** muestra cómo usas tu correo en **7 días, 30 días, 90 días o 1 año**:
+- Correos recibidos, importantes, de hoy y enviados, y **cuánto tardas en responder** (mediana, según tus respuestas «Re:»).
+- Gráficos: correos por día (o por semana), por categoría, **a qué hora** llega tu correo y **qué día de la semana** (la barra naranja es la más alta).
+- **Quién te escribe más**: haz clic en un nombre para ver sus correos en la Bandeja.
+- Una frase con lo más útil («Recibes más correo los martes alrededor de las 9:00…»).
+
+## 33. Respaldo automático
+
+En **Configuración → Datos** activa **Respaldo automático** y elige una carpeta (por ejemplo dentro de OneDrive o Google Drive, o un pendrive).
+- **Diario** o **semanal**, y cuántas copias guardar (las más antiguas se borran solas).
+- **Respaldar ahora** crea uno al momento. Si falla (carpeta desconectada), te avisa.
+- Por seguridad, los respaldos automáticos **no incluyen** contraseñas ni la API key. Para mudarte de PC con todo, usa **💾 Crear respaldo…** con contraseña (sección 21).
+
+## 34. Apariencia
+
+En **Configuración → Apariencia**:
+- **Tema**: Oscuro, Claro o Sistema (sigue al de Windows).
+- **Tamaño de letra**: Pequeña, Normal, Grande o Muy grande (se aplica al instante, también a las listas).
+- **Color de acento**: Azul, Morado, Verde, Naranja, Rosa o Turquesa. Gráficos y listas cambian de inmediato; los botones, al volver a abrir CorreoIA.
+
+## 35. Búsqueda avanzada y búsquedas guardadas
+
+En la **Bandeja**, debajo de las categorías está el cuadro **🔍 Buscar**. Con **⚙ Filtros** puedes combinar:
+- **De** (nombre o correo), **Desde / Hasta** (fechas dd/mm/aaaa), **📎 Con adjuntos**, **Sin abrir** y **Buscar en el texto** (busca también dentro del mensaje, no solo en asunto y resumen).
+- Los correos que aún no abriste se ven en **negrita**.
+- **★ Guardar** guarda la búsqueda con un nombre; luego la usas desde **★ Búsquedas guardadas**, donde también puedes eliminarlas.
+
+## 36. Reglas automáticas propias
+
+Crea reglas del tipo «si llega un correo que cumple X, hacer Y»:
+- Desde **Automatizaciones → ⚡ Reglas propias…**, o desde un correo con **⚡ Crear regla** (viene lista con su remitente).
+- **Condiciones**: remitente, asunto, texto del correo o cualquier parte **contiene / no contiene** un texto, o **tiene adjunto** (opcionalmente de un tipo, como `.pdf`). Que se cumplan **todas** o **alguna**.
+- **Acciones**: poner una **categoría**, **🔔 avisarte**, **marcar como leído** o **🗄 archivar** en Gmail/Outlook, y **posponer** 1, 3 o 7 días.
+- Se aplican a los correos nuevos después del análisis y ganan sobre la categoría de la IA (no sobre lo que moviste a mano). Archivar nunca borra.
+- **Aplicar a los guardados** pone la categoría de la regla a los correos que ya tienes. Cada regla muestra cuántas veces se usó, y se puede pausar con su interruptor.
+
+## 37. Respuestas rápidas
+
+En un correo, **💬 Respuesta rápida ▾** muestra tus respuestas frecuentes («Recibido, muchas gracias», «¿Podemos coordinar una llamada?»…).
+- Al elegir una se abre **Redactar** con la respuesta escrita y el correo citado: la revisas y la envías tú.
+- **✦ Sugerir respuestas con IA** propone 3 respuestas breves pensadas para ese correo (necesita Claude u Ollama).
+- **Editar respuestas rápidas…** para agregar o quitar las tuyas.
+
+## 38. Recordatorio de vencimientos
+
+La IA ahora detecta la **fecha de vencimiento** de las facturas y cuentas («vence el 15/12», «paga antes del…»), y también puedes escribirla al agregar o editar un gasto.
+- En **Gastos y envíos**, la columna **Vence** muestra los días que faltan; las que vencen pronto o ya vencieron se ven en rojo con ⚠.
+- **🔔 Avisar vencimientos**: 1, 3 o 7 días antes (o no avisar). Te avisa una vez antes y otra el día que vence, mientras siga «Por pagar».
+- El **Resumen diario** incluye las cuentas por pagar que vencen.

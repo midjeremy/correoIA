@@ -76,13 +76,17 @@ def style_treeview(root) -> None:
     bg = "#1f1f23" if dark else "#ffffff"
     fg = "#e6e6e9" if dark else "#1b1b1f"
     head = "#2b2b31" if dark else "#eceef2"
-    sel = "#3b5bdb"
+    from . import appearance
+
+    sel = appearance.accent_color()
+    k = appearance.scale()
+    size = max(8, round(10 * k))
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("Treeview", background=bg, fieldbackground=bg, foreground=fg,
-                    rowheight=30, borderwidth=0, font=("Segoe UI", 10))
+                    rowheight=round(30 * k), borderwidth=0, font=("Segoe UI", size))
     style.configure("Treeview.Heading", background=head, foreground=fg, relief="flat",
-                    font=("Segoe UI", 10, "bold"))
+                    font=("Segoe UI", size, "bold"))
     style.map("Treeview", background=[("selected", sel)], foreground=[("selected", "#ffffff")])
     style.map("Treeview.Heading", background=[("active", head)])
 

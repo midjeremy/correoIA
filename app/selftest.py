@@ -83,7 +83,8 @@ def _check_app_modules() -> str:
             "app.providers.gmail", "app.providers.outlook", "app.updater", "app.mailmerge", "app.backup", "app.ask", "app.security",
             "app.phishing", "app.threads", "app.ui.purchases", "app.ui.cleanup",
             "app.signature", "app.ui.templates_ui", "app.ui.links",
-            "app.ui.improve_dialog", "app.ui.scrolling"]
+            "app.ui.improve_dialog", "app.ui.scrolling",
+            "app.stats", "app.search", "app.rules", "app.ui.appearance", "app.ui.rules_ui"]
     for m in mods:
         importlib.import_module(m)
     if sys.platform.startswith("win"):

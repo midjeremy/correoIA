@@ -148,8 +148,4 @@ class CleanupView(ctk.CTkFrame):
         if sel:
             inbox = self.app.views["inbox"]
             self.app.show("inbox")
-            inbox.cat_var.set("Todas")
-            inbox.acc_var.set("Todas")
-            inbox.search.delete(0, "end")
-            inbox.search.insert(0, sel[0])
-            inbox.refresh()
+            inbox.show_search(sel[0])

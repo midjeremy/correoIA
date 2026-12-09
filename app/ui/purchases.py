@@ -14,6 +14,7 @@ matplotlib.use("TkAgg")
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
+from ..search import parse_date  # noqa: E402
 from .common import Toast, make_tree, run_bg  # noqa: E402
 
 MUTED = ("gray35", "gray65")
@@ -70,6 +71,29 @@ def month_options(today: date | None = None) -> list[tuple[str, str]]:
     return out
 
 
+REMIND_OPTIONS = {"No avisar": 0, "1 día antes": 1, "3 días antes": 3, "7 días antes": 7}
+
+
+def due_label(x: dict, today: date | None = None) -> str:
+    due = x.get("due_date") or ""
+    if not due:
+        return ""
+    try:
+        left = (date.fromisoformat(due) - (today or date.today())).days
+    except ValueError:
+        return ""
+    text = f"{due[8:10]}/{due[5:7]}/{due[:4]}"
+    if x.get("status") == "pagado":
+        return text
+    if left < 0:
+        return f"⚠ {text} (venció)"
+    if left == 0:
+        return f"⚠ {text} (hoy)"
+    if left <= 7:
+        return f"{text} ({left} d)"
+    return text
+
+
 def parse_amount(text: str) -> float | None:
     """'25.990' -> 25990 · '5,95' -> 5.95 · '1.234,50' -> 1234.5 · '1,234.50' -> 1234.5"""
     t = re.sub(r"[^\d.,]", "", text or "")
@@ -95,7 +119,7 @@ class ExpenseDialog(ctk.CTkToplevel):
         super().__init__(app)
         self.app, self.on_save, self.expense = app, on_save, expense or {}
         self.title("Editar gasto" if expense else "Agregar gasto")
-        self.geometry("420x420")
+        self.geometry("420x490")
         self.transient(app)
         self.after(100, self.grab_set)
         x = self.expense
@@ -105,7 +129,9 @@ class ExpenseDialog(ctk.CTkToplevel):
                 ("amount", "Monto", fmt_money(x["amount"], x.get("currency", "CLP")).split(" ")[0] if x.get("amount") else ""),
                 ("currency", "Moneda (CLP, USD, EUR…)", x.get("currency", "CLP")),
                 ("date", "Fecha (dd/mm/aaaa)", date.fromisoformat(x["date"]).strftime("%d/%m/%Y") if x.get("date")
-                 else date.today().strftime("%d/%m/%Y"))):
+                 else date.today().strftime("%d/%m/%Y")),
+                ("due_date", "Vence (dd/mm/aaaa, opcional: te aviso antes)",
+                 date.fromisoformat(x["due_date"]).strftime("%d/%m/%Y") if x.get("due_date") else "")):
             ctk.CTkLabel(self, text=label, anchor="w").pack(fill="x", padx=20, pady=(10, 0))
             ent = ctk.CTkEntry(self)
             ent.insert(0, value)
@@ -128,13 +154,18 @@ class ExpenseDialog(ctk.CTkToplevel):
         except (ValueError, TypeError):
             Toast(self.app, "Fecha no válida. Usa dd/mm/aaaa.", "error")
             return
+        due_text = self.entries["due_date"].get().strip()
+        due = parse_date(due_text)
+        if due_text and not due:
+            Toast(self.app, "Fecha de vencimiento no válida. Usa dd/mm/aaaa o déjala vacía.", "error")
+            return
         if not company or amount is None:
             Toast(self.app, "Indica la empresa y un monto válido.", "error")
             return
         kind = next(k for k, v in KIND_LABELS.items() if v == self.kind.get())
         status = next(k for k, v in STATUS_LABELS.items() if v == self.status.get())
         self.on_save({"company": company, "amount": amount, "currency": currency, "date": day, "kind": kind,
-                      "status": status})
+                      "status": status, "due_date": due.isoformat() if due else ""})
         self.destroy()
 
 
@@ -178,6 +209,12 @@ class PurchasesView(ctk.CTkFrame):
         ctk.CTkButton(bar, text="⬇ Exportar a Excel", width=10, fg_color="transparent", border_width=1,
                       text_color=("gray10", "gray90"), command=self.export).pack(side="right")
         ctk.CTkButton(bar, text="+ Agregar gasto", width=10, command=self.add_expense).pack(side="right", padx=6)
+        ctk.CTkLabel(bar, text="🔔 Avisar vencimientos:").pack(side="left", padx=(16, 4))
+        days = int(self.app.service.db.settings.get("expense_remind_days", 3) or 0)
+        self.remind_var = ctk.StringVar(value=next((k for k, v in REMIND_OPTIONS.items() if v == days), "3 días antes"))
+        ctk.CTkOptionMenu(bar, variable=self.remind_var, values=list(REMIND_OPTIONS), width=130,
+                          command=lambda v: (self.app.service.db.set_setting("expense_remind_days", REMIND_OPTIONS[v]),
+                                             self.refresh())).pack(side="left")
 
         cards = ctk.CTkFrame(f, fg_color="transparent")
         cards.grid(row=1, column=0, sticky="ew", pady=(0, 6))
@@ -189,10 +226,12 @@ class PurchasesView(ctk.CTkFrame):
         self.canvas = FigureCanvasTkAgg(self.fig, master=f)
         self.canvas.get_tk_widget().grid(row=2, column=0, sticky="ew", pady=(0, 6))
 
-        self.exp_tree = make_tree(f, {"date": ("Fecha", 90), "company": ("Empresa", 220), "kind": ("Tipo", 100),
-                                      "amount": ("Monto", 130), "status": ("Estado", 90), "email": ("Correo", 320)})
+        self.exp_tree = make_tree(f, {"date": ("Fecha", 90), "company": ("Empresa", 200), "kind": ("Tipo", 100),
+                                      "amount": ("Monto", 130), "status": ("Estado", 90), "due": ("Vence", 175),
+                                      "email": ("Correo", 240)})
         self.exp_tree.container.grid(row=3, column=0, sticky="nsew")
         self.exp_tree.tag_configure("por_pagar", foreground="#f5a524")
+        self.exp_tree.tag_configure("due_soon", foreground="#e5484d")
         self.exp_tree.bind("<Double-1>", lambda _e: self.open_expense_email())
 
         btns = ctk.CTkFrame(f, fg_color="transparent")
@@ -241,12 +280,14 @@ class PurchasesView(ctk.CTkFrame):
         self.count_lbl.configure(text=str(len(items)))
         selected = set(self.exp_tree.selection())
         self.exp_tree.delete(*self.exp_tree.get_children())
+        soon = {x["id"] for x in svc.expenses_due()}
         for x in items:
             day = x.get("date") or ""
-            self.exp_tree.insert("", "end", iid=x["id"], tags=(x.get("status", ""),), values=(
+            tags = ("due_soon",) if x["id"] in soon else (x.get("status", ""),)
+            self.exp_tree.insert("", "end", iid=x["id"], tags=tags, values=(
                 f"{day[8:10]}/{day[5:7]}/{day[:4]}" if day else "", x.get("company", ""),
                 KIND_LABELS.get(x.get("kind"), "Otro"), fmt_money(x.get("amount", 0), x.get("currency", "CLP")),
-                STATUS_LABELS.get(x.get("status"), ""), x.get("email_subject") or "(manual)"))
+                STATUS_LABELS.get(x.get("status"), ""), due_label(x), x.get("email_subject") or "(manual)"))
         keep = [s for s in selected if self.exp_tree.exists(s)]
         if keep:
             self.exp_tree.selection_set(keep)

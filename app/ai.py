@@ -33,7 +33,7 @@ Para cada correo devuelve:
   * kind: "pago", "reunion", "responder", "entrega" u "otro".
   Lista vacía si no hay nada que hacer: publicidad, boletines, notificaciones informativas o comprobantes de pagos ya realizados.
 - expense: si el correo es una factura, boleta, cuenta por pagar, cobro, comprobante de pago o de compra del usuario (no publicidad ni ofertas):
-  * is_expense: true; company: empresa o comercio; amount: monto total como número (sin símbolos ni separadores de miles, con punto decimal: "$25.990" -> 25990, "US$ 5,95" -> 5.95); amount_text: el monto tal como aparece; currency: código ISO (CLP, USD, EUR, MXN, ARS…; deduce por el país o el símbolo); date: fecha del cobro o vencimiento AAAA-MM-DD; kind: "factura", "boleta", "compra", "suscripcion" u "otro"; status: "por_pagar" si hay que pagarlo, "pagado" si es un comprobante de algo ya pagado.
+  * is_expense: true; company: empresa o comercio; amount: monto total como número (sin símbolos ni separadores de miles, con punto decimal: "$25.990" -> 25990, "US$ 5,95" -> 5.95); amount_text: el monto tal como aparece; currency: código ISO (CLP, USD, EUR, MXN, ARS…; deduce por el país o el símbolo); date: fecha del cobro o vencimiento AAAA-MM-DD; kind: "factura", "boleta", "compra", "suscripcion" u "otro"; status: "por_pagar" si hay que pagarlo, "pagado" si es un comprobante de algo ya pagado; due_date: fecha límite de pago AAAA-MM-DD solo si el correo la indica ("vence el…", "paga antes del…"), si no, vacío.
   Si no es un gasto: is_expense false y los demás campos vacíos (amount 0).
 - shipment: si el correo informa del envío de una compra (pedido confirmado, despachado, en camino, en reparto, entregado o con problemas):
   * is_shipment: true; store: tienda; carrier: empresa de transporte; tracking: número de seguimiento exacto ("" si no aparece); status: "confirmado", "preparando", "enviado", "en_camino", "en_reparto", "entregado" o "problema"; eta: fecha estimada de entrega AAAA-MM-DD o "".
@@ -70,8 +70,9 @@ _EXPENSE = {
         "date": {"type": "string"},
         "kind": {"type": "string", "enum": list(EXPENSE_KINDS)},
         "status": {"type": "string", "enum": ["por_pagar", "pagado"]},
+        "due_date": {"type": "string"},
     },
-    "required": ["is_expense", "company", "amount", "amount_text", "currency", "date", "kind", "status"],
+    "required": ["is_expense", "company", "amount", "amount_text", "currency", "date", "kind", "status", "due_date"],
     "additionalProperties": False,
 }
 _SHIPMENT = {
@@ -212,7 +213,8 @@ def clean_expense(raw) -> dict | None:
             "amount_text": str(raw.get("amount_text", "")).strip()[:40], "currency": currency,
             "date": _iso_date(raw.get("date")),
             "kind": raw.get("kind") if raw.get("kind") in EXPENSE_KINDS else "otro",
-            "status": "pagado" if raw.get("status") == "pagado" else "por_pagar"}
+            "status": "pagado" if raw.get("status") == "pagado" else "por_pagar",
+            "due_date": _iso_date(raw.get("due_date"))}
 
 
 def clean_shipment(raw) -> dict | None:
@@ -233,7 +235,21 @@ def clean_extras(r: dict) -> dict:
             "ai_risk": risk, "ai_risk_reason": str(r.get("scam_reason", "")).strip()[:200] if risk else ""}
 
 
-# ---------------------------------------------------------------- preferencias aprendidas
+QUICK_SYSTEM = ("Ayudas a responder correos rápidamente. Devuelves solo las respuestas pedidas, una por línea, "
+                "sin explicaciones. Nunca inventes datos concretos (fechas, montos, nombres) que no estén en el correo.")
+MAX_QUICK_CHARS = 280
+
+
+def parse_quick_replies(text: str, n: int = 3) -> list[str]:
+    out = []
+    for line in (text or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"«»“”').strip()
+        if line and len(line) <= MAX_QUICK_CHARS and line not in out:
+            out.append(line)
+    return out[:n]
+
+
+# ---------------------------------------------------------------- mejorar texto
 def clean_improved(text: str) -> str:
     """Quita lo que a veces agrega el modelo alrededor del texto (etiquetas, comillas, bloques de código)."""
     t = (text or "").strip()
@@ -500,6 +516,14 @@ class Analyzer:
         if not text:
             raise AIError("La IA no devolvió ningún texto.")
         return text
+
+    # ---------------- respuestas rápidas sugeridas
+    def suggest_quick_replies(self, email: dict, n: int = 3) -> list[str]:
+        prompt = ("Correo recibido:\n" + _email_block(email, 0, min(BODY_CHARS_FOR_AI, 3000))
+                  + f"\n\nPropón {n} respuestas MUY breves (1 o 2 frases cada una) y distintas entre sí "
+                    "(por ejemplo: aceptar, pedir más información, rechazar con amabilidad). "
+                    "Una por línea, sin numerar, sin comillas, sin saludo ni firma, en el idioma del correo.")
+        return parse_quick_replies(self._generate_text(QUICK_SYSTEM, prompt, max_tokens=600), n)
 
     # ---------------- mejorar mi texto
     def improve_text(self, text: str, action: str = "corregir", instruction: str = "") -> str:

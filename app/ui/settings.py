@@ -6,6 +6,7 @@ import webbrowser
 import customtkinter as ctk
 
 from .. import autostart
+from . import appearance
 from .. import secure_env as se
 from ..paths import data_dir
 from .ai_settings import AISettings
@@ -133,15 +134,38 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.scam_sw.pack(anchor="w", padx=12, pady=6)
         if st.get("detect_scams", True):
             self.scam_sw.select()
-        row = ctk.CTkFrame(box, fg_color="transparent")
-        row.pack(fill="x", padx=12, pady=(6, 12))
-        ctk.CTkLabel(row, text="Tema:").pack(side="left")
-        self.theme_var = ctk.StringVar(value=st.get("theme", "dark"))
-        ctk.CTkSegmentedButton(row, values=["dark", "light", "system"], variable=self.theme_var,
-                               command=self.set_theme).pack(side="left", padx=6)
+        ctk.CTkFrame(box, height=6, fg_color="transparent").pack()
+
+        # ---------------- apariencia
+        box = self._section(7, "Apariencia")
+        grid = ctk.CTkFrame(box, fg_color="transparent")
+        grid.pack(fill="x", padx=12, pady=(0, 6))
+        ctk.CTkLabel(grid, text="Tema:", width=130, anchor="w").grid(row=0, column=0, sticky="w", pady=4)
+        self.theme_var = ctk.StringVar(value=appearance.theme_label(st.get("theme", "dark")))
+        ctk.CTkSegmentedButton(grid, values=list(appearance.THEMES), variable=self.theme_var,
+                               command=lambda v: self.set_theme(appearance.THEMES[v])).grid(row=0, column=1, sticky="w")
+        ctk.CTkLabel(grid, text="Tamaño de letra:", width=130, anchor="w").grid(row=1, column=0, sticky="w", pady=4)
+        self.size_var = ctk.StringVar(value=appearance.size_label(st.get("ui_scale", 1.0)))
+        ctk.CTkSegmentedButton(grid, values=list(appearance.SIZES), variable=self.size_var,
+                               command=self.set_size).grid(row=1, column=1, sticky="w")
+        ctk.CTkLabel(grid, text="Color de acento:", width=130, anchor="w").grid(row=2, column=0, sticky="w", pady=4)
+        dots = ctk.CTkFrame(grid, fg_color="transparent")
+        dots.grid(row=2, column=1, sticky="w")
+        self.accent_buttons = {}
+        for name in appearance.ACCENTS:
+            b = ctk.CTkButton(dots, text=name, width=86, height=28, fg_color=appearance.ACCENT_STRONG[name],
+                              hover_color=appearance.ACCENTS[name][3], text_color="white", border_width=0,
+                              command=lambda n=name: self.set_accent(n))
+            b.pack(side="left", padx=(0, 6))
+            self.accent_buttons[name] = b
+        self._mark_accent(appearance.accent_name(st.get("accent_color")))
+        ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
+            "El tema y el tamaño se aplican al instante. El color de acento se ve en gráficos y listas de inmediato; "
+            "los botones lo toman por completo al volver a abrir CorreoIA."
+        )).pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- seguridad (PIN)
-        box = self._section(7, "Seguridad: PIN para abrir CorreoIA")
+        box = self._section(8, "Seguridad: PIN para abrir CorreoIA")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "El PIN impide que otra persona abra CorreoIA en tu PC. Tus contraseñas y API key ya se guardan cifradas; "
             "el PIN protege el acceso a la app (no cifra tus correos guardados en el disco)."
@@ -164,7 +188,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             self.lock_hide_sw.select()
 
         # ---------------- Windows / bandeja
-        box = self._section(8, "Windows y bandeja del sistema")
+        box = self._section(9, "Windows y bandeja del sistema")
         self.autostart_sw = ctk.CTkSwitch(box, text="Iniciar CorreoIA con Windows (oculta en la bandeja)",
                                           command=self.toggle_autostart)
         self.autostart_sw.pack(anchor="w", padx=12, pady=6)
@@ -184,7 +208,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.tray_info.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- datos
-        box = self._section(9, "Datos")
+        box = self._section(10, "Datos")
         sec = "Administrador de credenciales de Windows" if app.service.env.uses_keyring else \
             "archivo .master.key (keyring no disponible)"
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text=(
@@ -205,8 +229,40 @@ class SettingsView(ctk.CTkScrollableFrame):
                       command=lambda: choose_and_restore(self.app)
                       ).pack(side="left")
 
+        ab = ctk.CTkFrame(box, fg_color=("gray88", "gray19"), corner_radius=10)
+        ab.pack(fill="x", padx=12, pady=(0, 12))
+        self.auto_backup_sw = ctk.CTkSwitch(ab, text="Respaldo automático en una carpeta (ej.: OneDrive, Google Drive o un pendrive)",
+                                            command=self._toggle_auto_backup)
+        self.auto_backup_sw.pack(anchor="w", padx=10, pady=(10, 4))
+        if st.get("auto_backup_enabled"):
+            self.auto_backup_sw.select()
+        r = ctk.CTkFrame(ab, fg_color="transparent")
+        r.pack(fill="x", padx=10, pady=4)
+        self.auto_backup_dir = ctk.CTkLabel(r, text="", anchor="w")
+        self.auto_backup_dir.pack(side="left")
+        ctk.CTkButton(r, text="Elegir carpeta…", width=130, command=self._choose_backup_dir).pack(side="right")
+        r = ctk.CTkFrame(ab, fg_color="transparent")
+        r.pack(fill="x", padx=10, pady=4)
+        ctk.CTkLabel(r, text="Frecuencia:").pack(side="left")
+        self.backup_freq = ctk.StringVar(value=(st.get("auto_backup_freq") or "semanal").capitalize())
+        ctk.CTkSegmentedButton(r, values=["Diario", "Semanal"], variable=self.backup_freq,
+                               command=lambda v: self.app.service.db.set_setting("auto_backup_freq", v.lower())
+                               ).pack(side="left", padx=6)
+        ctk.CTkLabel(r, text="   Guardar las últimas").pack(side="left")
+        self.backup_keep = ctk.StringVar(value=str(st.get("auto_backup_keep") or 5))
+        ctk.CTkOptionMenu(r, variable=self.backup_keep, values=["3", "5", "10", "20"], width=70,
+                          command=lambda v: self.app.service.db.set_setting("auto_backup_keep", int(v))
+                          ).pack(side="left", padx=6)
+        ctk.CTkLabel(r, text="copias").pack(side="left")
+        ctk.CTkButton(r, text="Respaldar ahora", width=130, fg_color="transparent", border_width=1,
+                      text_color=("gray10", "gray90"), command=self._backup_now).pack(side="right")
+        self.auto_backup_status = ctk.CTkLabel(ab, text="", anchor="w", justify="left", wraplength=740,
+                                               text_color=("gray35", "gray65"))
+        self.auto_backup_status.pack(fill="x", padx=10, pady=(2, 10))
+        self._render_auto_backup()
+
         # ---------------- versión y actualizaciones
-        box = self._section(10, "Acerca de y actualizaciones")
+        box = self._section(11, "Acerca de y actualizaciones")
         ctk.CTkLabel(box, text=f"CorreoIA versión {__version__}", anchor="w",
                      font=ctk.CTkFont(weight="bold")).pack(fill="x", padx=12)
         self.update_sw = ctk.CTkSwitch(box, text="Avisarme cuando haya una versión nueva (se revisa al abrir y una vez al día)",
@@ -226,7 +282,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         self.update_status.pack(fill="x", padx=12, pady=(0, 12))
 
         # ---------------- desinstalar
-        box = self._section(11, "Desinstalar")
+        box = self._section(12, "Desinstalar")
         ctk.CTkLabel(box, anchor="w", justify="left", wraplength=760, text_color=("gray35", "gray65"), text=(
             "Elimina CorreoIA de este PC: datos, secretos cifrados, inicio con Windows y el programa. "
             "Si instalaste Ollama desde la app, también puedes quitarlo junto con sus modelos."
@@ -441,6 +497,73 @@ class SettingsView(ctk.CTkScrollableFrame):
         else:
             self.app.service.env.delete(se.OUTLOOK_CLIENT_ID)
         Toast(self.app, "ID de aplicación guardado.", "ok")
+
+    # ------------------------------------------------------------ respaldo automático
+    def _render_auto_backup(self) -> None:
+        st = self.app.service.db.settings
+        folder = st.get("auto_backup_dir") or ""
+        self.auto_backup_dir.configure(text=f"Carpeta: {folder}" if folder else "Carpeta: (sin elegir)")
+        res = st.get("last_auto_backup_result") or {}
+        if res.get("error"):
+            text = f'⚠ Último respaldo falló ({str(res.get("date", ""))[:16].replace("T", " ")}): {res["error"]}'
+        elif res.get("path"):
+            text = f'Último respaldo: {str(res.get("date", ""))[:16].replace("T", " ")} → {res["path"]}'
+        else:
+            text = "Aún no se ha hecho ningún respaldo automático."
+        text += ("\nLos respaldos automáticos no incluyen contraseñas ni la API key (por seguridad). "
+                 "Para mudarte de PC con todo, usa «Crear respaldo…» con contraseña.")
+        self.auto_backup_status.configure(text=text)
+
+    def _toggle_auto_backup(self) -> None:
+        db = self.app.service.db
+        on = bool(self.auto_backup_sw.get())
+        if on and not db.settings.get("auto_backup_dir"):
+            if not self._choose_backup_dir():
+                self.auto_backup_sw.deselect()
+                return
+        db.set_setting("auto_backup_enabled", on)
+        self._render_auto_backup()
+
+    def _choose_backup_dir(self) -> bool:
+        from tkinter import filedialog
+
+        folder = filedialog.askdirectory(parent=self, title="Carpeta para los respaldos automáticos")
+        if not folder:
+            return False
+        self.app.service.db.set_setting("auto_backup_dir", folder)
+        self._render_auto_backup()
+        return True
+
+    def _backup_now(self) -> None:
+        if not self.app.service.db.settings.get("auto_backup_dir") and not self._choose_backup_dir():
+            return
+
+        def done(res):
+            self._render_auto_backup()
+            if res["error"]:
+                Toast(self.app, f'No se pudo respaldar: {res["error"]}', "error", 8000)
+            else:
+                Toast(self.app, "Respaldo creado.", "ok")
+
+        run_bg(self, self.app.service.run_auto_backup, done)
+
+    def set_size(self, label: str) -> None:
+        value = appearance.SIZES[label]
+        self.app.service.db.set_setting("ui_scale", value)
+        appearance.apply_scale(value)
+        self.app.apply_theme()
+
+    def set_accent(self, name: str) -> None:
+        self.app.service.db.set_setting("accent_color", name)
+        appearance.apply_accent(name)
+        self._mark_accent(name)
+        self.app.apply_theme()
+        Toast(self.app, f"Color de acento: {name}. Los botones lo toman por completo al volver a abrir CorreoIA.", "ok")
+
+    def _mark_accent(self, name: str) -> None:
+        for n, b in self.accent_buttons.items():
+            b.configure(border_width=3 if n == name else 0, border_color=("gray10", "white"),
+                        text=("✓ " if n == name else "") + n)
 
     def set_theme(self, value: str) -> None:
         self.app.service.db.set_setting("theme", value)

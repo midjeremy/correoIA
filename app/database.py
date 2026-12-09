@@ -43,6 +43,8 @@ _DEFAULT = {
     "unsubscribed": {},  # remitente -> fecha en que te diste de baja
     "trusted_senders": [],  # remitentes marcados como "no es estafa"
     "templates": [],     # plantillas de correo guardadas
+    "user_rules": [],    # reglas automáticas propias (1.9.1)
+    "quick_replies": [],  # respuestas rápidas (1.9.1)
     "settings": {
         "auto_check_minutes": 10,
         "auto_analyze": True,
@@ -313,7 +315,8 @@ class JsonDB:
                 if key in existing:
                     continue
                 meta = {k: v for k, v in raw.items() if k != "body"}
-                current.append({**meta, "key": key, "category": None, "summary": "", "reason": "", "fetched_at": now_iso()})
+                current.append({**meta, "key": key, "category": None, "summary": "", "reason": "", "fetched_at": now_iso(),
+                                "opened": bool(meta.get("opened", False))})
                 body = raw.get("body") or ""
                 self.bodies[key] = body
                 self._pending_bodies.append((key, body))
@@ -582,6 +585,29 @@ class JsonDB:
     def remove_template(self, template_id: str) -> None:
         self._remove_item("templates", template_id)
 
+    # reglas automáticas propias
+    def user_rules(self) -> list[dict]:
+        return self._items("user_rules")
+
+    def add_user_rule(self, rule: dict) -> dict:
+        return self._add_item("user_rules", {**rule, "hits": 0}, limit=200)
+
+    def update_user_rule(self, rule_id: str, **fields) -> None:
+        self._update_item("user_rules", rule_id, **fields)
+
+    def remove_user_rule(self, rule_id: str) -> None:
+        self._remove_item("user_rules", rule_id)
+
+    # respuestas rápidas
+    def quick_replies(self) -> list[dict]:
+        return self._items("quick_replies")
+
+    def add_quick_reply(self, text: str) -> dict:
+        return self._add_item("quick_replies", {"text": text.strip()}, limit=100)
+
+    def remove_quick_reply(self, reply_id: str) -> None:
+        self._remove_item("quick_replies", reply_id)
+
     # gastos
     def expenses(self) -> list[dict]:
         return sorted(self._items("expenses"), key=lambda x: x.get("date") or "", reverse=True)
@@ -612,6 +638,9 @@ class JsonDB:
 
     def update_expense(self, expense_id: str, **fields) -> None:
         self._update_item("expenses", expense_id, edited=True, **fields)
+
+    def mark_expense_reminded(self, expense_id: str, mark: str) -> None:
+        self._update_item("expenses", expense_id, reminded_due=mark)
 
     def remove_expense(self, expense_id: str) -> None:
         self._remove_item("expenses", expense_id)

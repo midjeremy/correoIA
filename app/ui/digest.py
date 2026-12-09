@@ -125,6 +125,15 @@ class DigestView(ctk.CTkScrollableFrame):
             for t in d["tasks_due"]:
                 ctk.CTkLabel(self.content, text=f"• {t['description']} — vence {t['due']}", anchor="w",
                              wraplength=820, justify="left").pack(fill="x", padx=24)
+        if d.get("bills_due"):
+            from .purchases import fmt_money
+
+            ctk.CTkLabel(self.content, text=f"💳 Cuentas por pagar que vencen ({len(d['bills_due'])})",
+                         font=ctk.CTkFont(weight="bold"), anchor="w", text_color="#e5484d").pack(fill="x", padx=16, pady=(10, 2))
+            for b in d["bills_due"]:
+                ctk.CTkLabel(self.content, text=f"• {b['company']} — {fmt_money(b['amount'], b['currency'])} — vence "
+                                                f"{b['due_date'][8:10]}/{b['due_date'][5:7]}", anchor="w",
+                             wraplength=820, justify="left").pack(fill="x", padx=24)
         title = ctk.CTkLabel(self.content, text=f"● {CATEGORY_LABELS['importante']} ({len(d['important'])})",
                              text_color=CAT_COLORS["importante"], font=ctk.CTkFont(weight="bold"), anchor="w")
         title.pack(fill="x", padx=16, pady=(10, 4))

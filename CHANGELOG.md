@@ -5,6 +5,24 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.9.1] - 2026-12-09
+Gran actualización: siete funciones nuevas.
+### Agregado
+- **Panel de estadísticas renovado**: periodo de 7 días, 30 días, 90 días o 1 año; correos por día, por
+  categoría, por hora y por día de la semana; quién te escribe más (clic para ver sus correos); enviados y
+  cuánto tardas en responder; y una frase con lo más útil.
+- **Respaldo automático** diario o semanal en la carpeta que elijas (OneDrive, Google Drive, pendrive…),
+  guardando las últimas copias. Sin contraseñas, por seguridad. Botón «Respaldar ahora».
+- **Apariencia**: tema Oscuro / Claro / Sistema, tamaño de letra (Pequeña a Muy grande) y color de acento.
+- **Búsqueda avanzada** en la Bandeja: por remitente, rango de fechas, con adjuntos, sin abrir y dentro del
+  texto del correo. **Búsquedas guardadas**. Los correos sin abrir se ven en negrita.
+- **Reglas automáticas propias**: «si el remitente/asunto/texto contiene… o tiene adjunto → categoría, avisar,
+  marcar leído, archivar o posponer». Se crean desde Automatizaciones o desde un correo.
+- **Respuestas rápidas**: lista de respuestas frecuentes editable y sugerencias de la IA para cada correo; se
+  abren en Redactar para revisarlas antes de enviar.
+- **Recordatorio de vencimientos**: la IA detecta la fecha límite de pago de facturas y cuentas (también se
+  puede escribir a mano); aviso 1, 3 o 7 días antes y el mismo día, columna «Vence» en Gastos y en el Resumen diario.
+
 ## [1.7.1] - 2026-12-07
 ### Corregido
 - **Barras de desplazamiento**: ya no deforman la vista.

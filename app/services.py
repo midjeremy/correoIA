@@ -21,6 +21,7 @@ from .ai import BATCH_SIZE, Analyzer, AIError, sender_address
 from .database import JsonDB, now_iso
 from . import paths
 from . import phishing, signature as sigmod
+from . import rules as rulemod
 from .providers.base import ProviderError, is_dangerous, safe_filename, split_addresses
 from .providers.gmail import GmailProvider
 from .providers.outlook import OutlookProvider
@@ -207,6 +208,38 @@ class MailService:
         before = {m.group(0) for m in mailmerge.PLACEHOLDER_RE.finditer(text)}
         missing = sorted(v for v in before if v not in out)
         return {"text": out, "missing": missing}
+
+    # ------------------------------------------------------------ respuestas rápidas
+    DEFAULT_QUICK_REPLIES = (
+        "¡Gracias! Lo reviso y te respondo pronto.",
+        "Recibido, muchas gracias.",
+        "Perfecto, me parece bien.",
+        "¿Podemos coordinar una llamada esta semana?",
+        "Gracias por la invitación, pero esta vez no podré.",
+    )
+
+    def quick_replies(self) -> list[dict]:
+        if not self.db.settings.get("quick_replies_seeded"):
+            for text in self.DEFAULT_QUICK_REPLIES:
+                self.db.add_quick_reply(text)
+            self.db.set_setting("quick_replies_seeded", True)
+        return self.db.quick_replies()
+
+    def suggest_quick_replies(self, key: str) -> list[str]:
+        e = next((x for x in self.db.emails() if x["key"] == key), None)
+        if not e:
+            raise AIError("El correo ya no está.")
+        an = self.analyzer()
+        if not an.uses_ai:
+            raise AIError("Para sugerir respuestas hace falta IA: elige Claude u Ollama en Configuración.")
+        if self._paid_ai_blocked(an):
+            raise AIError("Alcanzaste el presupuesto mensual de IA. Súbelo en 'Uso de IA' para seguir.")
+        out = an.suggest_quick_replies({**e, "body": self.db.body(key)})
+        if an.provider == "claude":
+            self.check_budget_warnings()
+        if not out:
+            raise AIError("La IA no devolvió sugerencias.")
+        return out
 
     # ------------------------------------------------------------ adjuntos de envíos programados
     def store_job_attachments(self, paths: list) -> list[str]:
@@ -501,6 +534,36 @@ class MailService:
             self.emit("tasks_due", {"tasks": due, "today": today.isoformat()})
         return due
 
+    # ------------------------------------------------------------ vencimientos de gastos
+    def expenses_due(self, today=None, days: int | None = None) -> list[dict]:
+        """Gastos por pagar con fecha de vencimiento vencida o dentro de `days` días (ajuste)."""
+        from datetime import date
+
+        today = today or date.today()
+        if days is None:
+            days = int(self.db.settings.get("expense_remind_days", 3) or 0)
+        if days <= 0:
+            return []
+        limit = (today + timedelta(days=days)).isoformat()
+        out = [x for x in self.db.expenses() if x.get("status") == "por_pagar" and x.get("due_date")
+               and x["due_date"] <= limit]
+        return sorted(out, key=lambda x: x["due_date"])
+
+    def check_expense_reminders(self, today=None) -> list[dict]:
+        """Avisa una vez por vencimiento (y otra vez el mismo día en que vence)."""
+        from datetime import date
+
+        today = today or date.today()
+        due = []
+        for x in self.expenses_due(today):
+            mark = x["due_date"] + ("!" if x["due_date"] <= today.isoformat() else "")
+            if x.get("reminded_due") != mark:
+                self.db.mark_expense_reminded(x["id"], mark)
+                due.append({**x, "days_left": (date.fromisoformat(x["due_date"]) - today).days})
+        if due:
+            self.emit("expenses_due", due)
+        return due
+
     # ------------------------------------------------------------ resumen diario
     def build_digest(self, hours: int = 24) -> dict:
         """Arma el resumen con los correos de las últimas `hours` horas (sin IA)."""
@@ -514,9 +577,11 @@ class MailService:
                      for e in recent if e.get("category") == "importante"]
         tasks_due = [{"id": t["id"], "description": t["description"], "due": t["due"], "kind": t["kind"],
                       "email_key": t.get("email_key", "")} for t in self.tasks_due(days=2)]
+        bills = [{"company": x.get("company", ""), "amount": x.get("amount", 0), "currency": x.get("currency", ""),
+                  "due_date": x["due_date"]} for x in self.expenses_due()]
         return {"created": now_iso(), "date": datetime.now().date().isoformat(), "hours": hours,
                 "total": len(recent), "counts": {str(k): v for k, v in counts.items()},
-                "important": important, "tasks_due": tasks_due, "intro": "", "intro_by": ""}
+                "important": important, "tasks_due": tasks_due, "bills_due": bills, "intro": "", "intro_by": ""}
 
     def generate_digest(self, send_email: bool | None = None) -> dict:
         digest = self.build_digest()
@@ -551,6 +616,11 @@ class MailService:
             lines += ["", "TAREAS QUE VENCEN:"]
             for t in digest["tasks_due"]:
                 lines.append(f"• {t['description']} — vence {t['due']}")
+        if digest.get("bills_due"):
+            lines += ["", "CUENTAS POR PAGAR QUE VENCEN:"]
+            for b in digest["bills_due"]:
+                amount = f"{b['amount']:,.2f}".rstrip("0").rstrip(".").replace(",", "·").replace(".", ",").replace("·", ".")
+                lines.append(f"• {b['company']} — {amount} {b['currency']} — vence {b['due_date']}")
         if digest["important"]:
             lines += ["", "IMPORTANTES:"]
             for e in digest["important"]:
@@ -582,6 +652,53 @@ class MailService:
         except ValueError:
             hh, mm = 8, 0
         return now.time() >= now.replace(hour=hh, minute=mm).time() and st.get("last_digest_date") != now.date().isoformat()
+
+    # ------------------------------------------------------------ respaldo automático
+    AUTO_BACKUP_PREFIX = "CorreoIA-auto-"
+    AUTO_BACKUP_DAYS = {"diario": 1, "semanal": 7}
+
+    def auto_backup_due(self, now: datetime | None = None) -> bool:
+        st = self.db.settings
+        if not st.get("auto_backup_enabled") or not st.get("auto_backup_dir"):
+            return False
+        now = now or datetime.now()
+        days = self.AUTO_BACKUP_DAYS.get(st.get("auto_backup_freq") or "semanal", 7)
+        last = st.get("last_auto_backup")
+        if not last:
+            return True
+        try:
+            return now - datetime.fromisoformat(last) >= timedelta(days=days) - timedelta(minutes=30)
+        except ValueError:
+            return True
+
+    def run_auto_backup(self, now: datetime | None = None) -> dict:
+        """Crea un respaldo (sin contraseñas) en la carpeta elegida y borra los más antiguos."""
+        from . import backup
+
+        st = self.db.settings
+        folder = Path(st.get("auto_backup_dir") or "")
+        now = now or datetime.now()
+        result = {"date": now.replace(microsecond=0).isoformat(), "path": "", "error": "", "removed": 0}
+        try:
+            if not str(folder) or not folder.is_dir():
+                raise OSError(f"La carpeta de respaldo no existe: {folder}")
+            path = folder / f"{self.AUTO_BACKUP_PREFIX}{now:%Y-%m-%d_%H%M}{backup.EXTENSION}"
+            backup.create(self.db, self.env, path)
+            result["path"] = str(path)
+            keep = max(1, int(st.get("auto_backup_keep") or 5))
+            old = sorted(folder.glob(f"{self.AUTO_BACKUP_PREFIX}*{backup.EXTENSION}"), reverse=True)[keep:]
+            for f in old:
+                try:
+                    f.unlink()
+                    result["removed"] += 1
+                except OSError:
+                    pass
+        except Exception as e:  # noqa: BLE001 - se informa al usuario
+            result["error"] = str(e)
+        self.db.set_setting("last_auto_backup", result["date"])
+        self.db.set_setting("last_auto_backup_result", result)
+        self.emit("auto_backup", result)
+        return result
 
     def budget_state(self) -> dict:
         st = self.db.settings
@@ -1151,6 +1268,7 @@ class MailService:
                 r["risk"] = {"level": "", "reasons": []}
             if "expense" in x:
                 r["extras_v"] = 1  # analizado con gastos y envíos (1.5.0)
+        rule_side = self._apply_user_rules(results, by_key)
         self.db.update_emails_bulk(results)
         for k, x in extras.items():
             e = by_key.get(k)
@@ -1166,9 +1284,77 @@ class MailService:
                     self.emit("shipment", ship)
         try:
             self._auto_box_actions(list(results))
+            for act, keys in rule_side["box"].items():
+                res = self.apply_box_actions(keys, manual=dict(act))
+                if res["errors"]:
+                    self.emit("error", "Reglas propias en tu bandeja: " + res["errors"][0])
         except Exception as ex:  # noqa: BLE001 - nunca debe impedir el análisis
             self.emit("error", f"Acciones en tu bandeja: {ex}")
+        if rule_side["notify"]:
+            self.emit("rule_notify", rule_side["notify"])
         return len(results)
+
+    # ------------------------------------------------------------ reglas propias
+    def _apply_user_rules(self, results: dict, by_key: dict) -> dict:
+        """Aplica las reglas propias a los correos recién analizados. Cambia la categoría en `results`;
+        avisar/archivar/leído/posponer se hacen solo la primera vez que el correo pasa por las reglas."""
+        side = {"box": {}, "notify": []}
+        rules = [r for r in self.db.user_rules() if r.get("enabled", True)]
+        if not rules:
+            return side
+        hits: dict[str, int] = {}
+        for k, r in results.items():
+            e = by_key.get(k)
+            if not e:
+                continue
+            acts, names = rulemod.evaluate(rules, {**e, **r}, self.db.body(k))
+            if not names:
+                continue
+            for n in names:
+                hits[n] = hits.get(n, 0) + 1
+            if acts.get("category") and not e.get("manual_category") and not e.get("manual"):
+                r["category"] = acts["category"]
+                r["reason"] = f"Regla «{names[-1]}»"
+            if e.get("rules_done"):
+                continue
+            r["rules_done"] = True
+            if acts.get("snooze_days"):
+                r["snoozed_until"] = rulemod.snooze_until(acts["snooze_days"])
+            box = tuple(sorted((a, True) for a in ("archive", "read") if acts.get(a)))
+            if box:
+                side["box"].setdefault(box, []).append(k)
+            if acts.get("notify"):
+                side["notify"].append({"key": k, "subject": e.get("subject", ""), "from": e.get("from", ""),
+                                       "rule": names[-1]})
+        for rule in rules:
+            if hits.get(rule["name"]):
+                self.db.update_user_rule(rule["id"], hits=int(rule.get("hits", 0)) + hits[rule["name"]],
+                                         last_hit=now_iso())
+        return side
+
+    def save_user_rule(self, rule: dict, rule_id: str | None = None) -> dict:
+        clean = rulemod.validate(rule)
+        if rule_id:
+            self.db.update_user_rule(rule_id, **clean)
+            return {**clean, "id": rule_id}
+        return self.db.add_user_rule(clean)
+
+    def apply_rule_to_existing(self, rule_id: str) -> int:
+        """Pone la categoría de la regla a los correos ya guardados que la cumplen (no toca los que
+        moviste a mano). Devuelve cuántos cambiaron."""
+        rule = next((r for r in self.db.user_rules() if r["id"] == rule_id), None)
+        if not rule or not (rule.get("actions") or {}).get("category"):
+            return 0
+        cat = rule["actions"]["category"]
+        updates = {}
+        for e in self.db.emails():
+            if e.get("manual") or e.get("category") == cat:
+                continue
+            if rulemod.matches({**rule, "enabled": True}, e, self.db.body(e["key"])):
+                updates[e["key"]] = {"category": cat, "reason": f"Regla «{rule['name']}»"}
+        if updates:
+            self.db.update_emails_bulk(updates)
+        return len(updates)
 
     def reanalyze(self, keys: list[str]) -> int:
         # Las categorías que pusiste a mano se conservan (solo se actualizan resumen, tareas, gastos…)
@@ -1266,7 +1452,10 @@ class MailService:
                 if self.digest_due():
                     self.sync_all()  # traer lo último antes de resumir
                     self.generate_digest()
+                if self.auto_backup_due():
+                    self.run_auto_backup()
                 self.check_task_reminders()
+                self.check_expense_reminders()
                 self.check_snoozed()
                 self.check_followups_due()
             except Exception:  # noqa: BLE001 - el hilo nunca debe morir
