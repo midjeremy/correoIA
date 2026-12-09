@@ -114,6 +114,7 @@ class JsonDB:
         self._lock = threading.RLock()     # protege self.data y self.bodies
         self._io_lock = threading.Lock()   # una sola escritura de archivo a la vez
         self._dirty = False
+        self.revision = 0  # sube con cada cambio: las pantallas no se redibujan si no cambió nada
         self._wake = threading.Event()
         self._writer: threading.Thread | None = None
         self.closed = False  # True tras desinstalar: no se vuelve a escribir (ni a recrear la carpeta)
@@ -197,6 +198,7 @@ class JsonDB:
     def save(self) -> None:
         """Marca que hay cambios; el archivo se escribe enseguida en segundo plano."""
         with self._lock:
+            self.revision += 1
             if self.closed:
                 return
             self._dirty = True

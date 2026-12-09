@@ -13,6 +13,7 @@ pip install -r requirements.txt pyinstaller || goto :error
 pyinstaller --noconfirm --onefile --windowed --name CorreoIA ^
     --collect-all customtkinter ^
     --hidden-import keyring.backends.Windows --hidden-import pystray._win32 --icon icon.ico ^
+    --exclude-module yaml ^
     main.py || goto :error
 
 echo.

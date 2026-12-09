@@ -11,7 +11,7 @@ from .. import search as searchmod
 from .. import threads
 from ..database import CATEGORIES, CATEGORY_LABELS
 from . import links as linkmod
-from .common import CAT_COLORS, Toast, account_label, fmt_date, make_tree, run_bg, text_box_set
+from .common import CAT_COLORS, Toast, account_label, fmt_date, make_tree, run_bg, text_box_set, unchanged
 
 def _fmt_size(size) -> str:
     size = int(size or 0)
@@ -96,7 +96,7 @@ class InboxView(ctk.CTkFrame):
         bar2.pack(fill="x", pady=(8, 0))
         self.search = ctk.CTkEntry(bar2, placeholder_text="🔍 Buscar en asunto, remitente, resumen o adjuntos…", width=360)
         self.search.pack(side="left")
-        self.search.bind("<KeyRelease>", lambda _e: self.refresh())
+        self.search.bind("<KeyRelease>", lambda _e: self._refresh_soon())
         self.filters_btn = ctk.CTkButton(bar2, text="⚙ Filtros", width=10, fg_color="transparent", border_width=1,
                                          text_color=("gray10", "gray90"), command=self.toggle_filters)
         self.filters_btn.pack(side="left", padx=(8, 0))
@@ -110,7 +110,7 @@ class InboxView(ctk.CTkFrame):
         self.f_to = ctk.CTkEntry(fl, placeholder_text="Hasta dd/mm/aaaa", width=125)
         for w in (self.f_sender, self.f_from, self.f_to):
             w.pack(side="left", padx=(10, 0), pady=8)
-            w.bind("<KeyRelease>", lambda _e: self.refresh())
+            w.bind("<KeyRelease>", lambda _e: self._refresh_soon())
         self.f_atts = ctk.BooleanVar(value=False)
         self.f_unread = ctk.BooleanVar(value=False)
         self.f_body = ctk.BooleanVar(value=False)
@@ -209,6 +209,11 @@ class InboxView(ctk.CTkFrame):
 
     # ------------------------------------------------------------
     def refresh(self) -> None:
+        # Si nada cambió (datos, filtros, hora de los pospuestos) no se vuelve a llenar la lista de miles de filas
+        minute = datetime.now().strftime("%Y-%m-%dT%H:%M")
+        if unchanged(self, tuple(self.current_filters().items()), self.cat_var.get(), self.acc_var.get(),
+                     bool(self.threads_var.get()), minute):
+            return
         db = self.app.service.db
         accs = db.accounts()
         labels = ["Todas"] + [account_label(a) for a in accs]
@@ -255,9 +260,10 @@ class InboxView(ctk.CTkFrame):
         self._rows[e["key"]] = e
         tags = (str(e.get("category")),) + (("risk",) if (e.get("risk") or {}).get("level") == "alto" else ()) \
             + (("unread",) if e.get("opened") is False else ())
-        self.tree.insert(parent, "end", iid=e["key"], tags=tags, values=(
-            CATEGORY_LABELS.get(e.get("category")), fmt_date(e["date"]), e["from"][:60],
-            ("↳ " if parent else "") + _subject(e, count)))
+        values = (CATEGORY_LABELS.get(e.get("category")), fmt_date(e["date"]), e["from"][:60],
+                  ("↳ " if parent else "") + _subject(e, count))
+        # Llamada directa a Tk: con miles de filas es bastante más rápida que Treeview.insert
+        self.tree.tk.call(self.tree._w, "insert", parent, "end", "-id", e["key"], "-tags", tags, "-values", values)
 
     def _toggle_threads(self) -> None:
         self.app.service.db.set_setting("inbox_threads", bool(self.threads_var.get()))
@@ -327,6 +333,16 @@ class InboxView(ctk.CTkFrame):
         RuleEditor(self.app, preset=preset_from_email(e) if e else None)
 
     # ------------------------------------------------------------ búsqueda avanzada
+    def _refresh_soon(self, ms: int = 180) -> None:
+        """Al escribir, se filtra cuando paras un instante (no en cada tecla)."""
+        if getattr(self, "_search_job", None):
+            self.after_cancel(self._search_job)
+        self._search_job = self.after(ms, self._run_search)
+
+    def _run_search(self) -> None:
+        self._search_job = None
+        self.refresh()
+
     def _style_unread(self) -> None:
         from . import appearance
 

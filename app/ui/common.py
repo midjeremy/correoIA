@@ -27,15 +27,20 @@ def ui_call(widget, fn, *args) -> None:
     _UI_CALLS.put((widget, fn, args))
 
 
-def start_ui_pump(root, interval_ms: int = 30) -> None:
-    """Atiende la cola de llamadas desde el hilo de la interfaz (se llama una vez, al crear la ventana)."""
+def start_ui_pump(root, interval_ms: int = 30, idle_ms: int = 120) -> None:
+    """Atiende la cola de llamadas desde el hilo de la interfaz (se llama una vez, al crear la ventana).
+    Mientras hay trabajo revisa cada `interval_ms`; en reposo se espacia hasta `idle_ms` (menos CPU)."""
+    state = {"wait": interval_ms}
+
     def pump():
         deadline = time.perf_counter() + 0.05  # no acaparar la ventana: máximo 50 ms por vuelta
+        handled = False
         while time.perf_counter() < deadline:
             try:
                 widget, fn, args = _UI_CALLS.get_nowait()
             except queue.Empty:
                 break
+            handled = True
             try:
                 if widget is None or widget.winfo_exists():
                     fn(*args)
@@ -45,8 +50,9 @@ def start_ui_pump(root, interval_ms: int = 30) -> None:
                 import traceback
 
                 traceback.print_exc()
+        state["wait"] = interval_ms if handled else min(idle_ms, state["wait"] + 15)
         try:
-            root.after(interval_ms, pump)
+            root.after(state["wait"], pump)
         except tk.TclError:
             pass  # la app se cerró
 
@@ -108,6 +114,21 @@ def make_tree(parent, columns: dict[str, tuple[str, int]], tree_column: int = 0)
     sb.pack(side="right", fill="y")
     tree.container = frame
     return tree
+
+
+def unchanged(view, *extra) -> bool:
+    """True si la pantalla ya muestra exactamente estos datos (misma versión de la base, día, tema,
+    tamaño y acento): así no se vuelve a dibujar en vano. Guarda la marca para la próxima vez."""
+    from datetime import date
+
+    from . import appearance
+
+    key = (view.app.service.db.revision, date.today(), ctk.get_appearance_mode(), appearance.scale(),
+           appearance.accent_color(), *extra)
+    if getattr(view, "_drawn_key", None) == key:
+        return True
+    view._drawn_key = key
+    return False
 
 
 def account_label(acc: dict) -> str:

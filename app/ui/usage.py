@@ -8,7 +8,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
 from .. import pricing
-from .common import Toast, make_tree, run_bg
+from .common import Toast, make_tree, run_bg, unchanged
 from .dashboard import StatCard
 
 DEFAULT_IN_PER_EMAIL = 1500
@@ -118,6 +118,8 @@ class UsageView(ctk.CTkScrollableFrame):
     # ------------------------------------------------------------
     def refresh(self) -> None:
         svc = self.app.service
+        if unchanged(self, svc.analyzer().label):
+            return
         st = svc.db.settings
         u = svc.db.ai_usage_summary(30)
         b = svc.budget_state()

@@ -87,6 +87,9 @@ def _check_app_modules() -> str:
             "app.stats", "app.search", "app.rules", "app.ui.appearance", "app.ui.rules_ui"]
     for m in mods:
         importlib.import_module(m)
+    from .ui.main_window import load_all_views
+
+    load_all_views()  # las pantallas se cargan al primer uso: comprobar que todas vienen en el .exe
     if sys.platform.startswith("win"):
         import winreg  # noqa: F401 - necesario para el inicio con Windows
     import pypdf  # noqa: F401 - lectura de PDF adjuntos

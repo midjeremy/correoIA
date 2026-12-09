@@ -5,6 +5,19 @@ Este proyecto usa [versionado semántico](https://semver.org/lang/es/): **MAYOR.
 - **MENOR** (1.**1**.0): funciones nuevas que no rompen nada.
 - **MAYOR** (**2**.0.0): cambios importantes o incompatibles.
 
+## [1.9.2] - 2026-12-10
+### Mejorado (rendimiento)
+- **Arranque más rápido**: las pantallas se preparan la primera vez que las abres (y, con la app en reposo,
+  de a una en segundo plano), y las librerías pesadas como la de Excel se cargan solo al usarlas. Con 3000
+  correos guardados, abrir la ventana pasó de unos 2,1 s a unos 0,8 s.
+- **Sin redibujar en vano**: Panel, Bandeja, Gastos, Resumen diario y Uso de IA no se vuelven a dibujar si
+  nada cambió. Volver al Panel pasó de unos 390 ms a unos 20 ms, y a Uso de IA de 130 ms a 17 ms.
+- **Bandeja más ágil** con muchos correos: la lista se llena casi el doble de rápido y la búsqueda filtra
+  cuando dejas de escribir, no en cada tecla.
+- **Menos CPU en reposo**: la app revisa con menos frecuencia cuando no hay trabajo pendiente.
+- **Al día**: compilado con Python 3.13 y las últimas versiones de sus librerías (Claude, cifrado, Outlook,
+  PDF, gráficos), y sin módulos que no usa.
+
 ## [1.9.1] - 2026-12-09
 Gran actualización: siete funciones nuevas.
 ### Agregado

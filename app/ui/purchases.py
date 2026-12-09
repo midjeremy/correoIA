@@ -15,7 +15,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: E402
 from matplotlib.figure import Figure  # noqa: E402
 
 from ..search import parse_date  # noqa: E402
-from .common import Toast, make_tree, run_bg  # noqa: E402
+from .common import Toast, make_tree, run_bg, unchanged  # noqa: E402
 
 MUTED = ("gray35", "gray65")
 MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
@@ -462,6 +462,8 @@ class PurchasesView(ctk.CTkFrame):
 
     # ------------------------------------------------------------ común
     def refresh(self) -> None:
+        if unchanged(self, self.tab.get(), self.month_var.get(), self.status_var.get(), self.ship_filter.get()):
+            return
         if self.tab.get() == "📦 Envíos":
             self.ships_frame.tkraise()
             self._refresh_shipments()

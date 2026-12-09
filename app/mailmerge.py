@@ -7,7 +7,6 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
-import openpyxl
 
 EMAIL_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 PLACEHOLDER_RE = re.compile(r"\{([^{}\n]{1,60})\}")
@@ -59,6 +58,8 @@ def _headers(raw: list) -> list[str]:
 def sheet_names(path: str | Path) -> list[str]:
     if Path(path).suffix.lower() not in (".xlsx", ".xlsm"):
         return []
+    import openpyxl  # se carga solo al importar un Excel (arranque más rápido)
+
     wb = openpyxl.load_workbook(path, read_only=True)
     try:
         return list(wb.sheetnames)
@@ -71,6 +72,8 @@ def load_table(path: str | Path, sheet: str | None = None) -> tuple[list[str], l
     path = Path(path)
     ext = path.suffix.lower()
     if ext in (".xlsx", ".xlsm"):
+        import openpyxl
+
         try:
             wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
         except Exception as e:  # noqa: BLE001

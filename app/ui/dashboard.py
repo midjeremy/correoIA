@@ -12,7 +12,7 @@ from matplotlib.figure import Figure
 
 from .. import stats as statmod
 from ..database import CATEGORY_LABELS
-from .common import CAT_COLORS, account_label, fmt_date
+from .common import CAT_COLORS, account_label, fmt_date, unchanged
 
 MUTED = ("gray35", "gray65")
 
@@ -98,6 +98,8 @@ class DashboardView(ctk.CTkScrollableFrame):
         self.refresh()
 
     def refresh(self) -> None:
+        if unchanged(self, self.period_var.get()):
+            return
         svc = self.app.service
         db = svc.db
         days = statmod.PERIODS.get(self.period_var.get(), 30)

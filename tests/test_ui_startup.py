@@ -34,10 +34,11 @@ def test_main_window_starts_and_shows_every_view(data_dir, monkeypatch, with_acc
     try:
         w.service.stop_background()
         w.withdraw()
-        for key in w.views:
+        for key in main_window.VIEW_CLASSES:  # las pantallas se crean al abrirlas (1.9.2)
             w.show(key)
             w.update()
-        assert w.current == list(w.views)[-1]
+        assert w.current == list(main_window.VIEW_CLASSES)[-1]
+        assert set(w.views) == set(main_window.VIEW_CLASSES)
     finally:
         w.service.stop_background()
         w.tray.stop()

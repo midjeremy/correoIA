@@ -6,7 +6,7 @@ import re
 import customtkinter as ctk
 
 from ..database import CATEGORY_LABELS
-from .common import CAT_COLORS, Toast, account_label, fmt_date, run_bg
+from .common import CAT_COLORS, Toast, account_label, fmt_date, run_bg, unchanged
 
 MUTED = ("gray35", "gray65")
 
@@ -69,6 +69,8 @@ class DigestView(ctk.CTkScrollableFrame):
 
     # ------------------------------------------------------------
     def refresh(self) -> None:
+        if unchanged(self, self.hist_var.get()):
+            return
         db = self.app.service.db
         accs = db.accounts()
         labels = [account_label(a) for a in accs] or ["(sin cuentas)"]

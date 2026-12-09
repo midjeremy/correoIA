@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: "3.13"
 
       - name: Versión y comprobaciones
         id: meta
@@ -57,6 +57,7 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed --name CorreoIA
           --collect-all customtkinter
           --hidden-import keyring.backends.Windows --hidden-import pystray._win32 --icon icon.ico
+          --exclude-module yaml
           main.py
 
       - name: Probar el ejecutable en Windows

@@ -13,19 +13,7 @@ from ..services import MailService
 from ..tray import TrayIcon, make_icon_image
 from ..version import __version__
 from . import appearance
-from .automations import AutomationsView
 from .common import Toast, run_bg, start_ui_pump, style_treeview
-from .bulk import BulkView
-from .compose import ComposeView
-from .dashboard import DashboardView
-from .ask_view import AskView
-from .digest import DigestView
-from .tasks import TasksView
-from .purchases import PurchasesView
-from .cleanup import CleanupView
-from .inbox import InboxView
-from .settings import SettingsView
-from .usage import UsageView
 
 NAV = [
     ("dashboard", "📊  Panel"),
@@ -42,6 +30,40 @@ NAV = [
     ("settings", "⚙  Configuración"),
 ]
 
+
+
+VIEW_CLASSES = {
+    "dashboard": ("dashboard", "DashboardView"), "inbox": ("inbox", "InboxView"), "tasks": ("tasks", "TasksView"),
+    "purchases": ("purchases", "PurchasesView"), "ask": ("ask_view", "AskView"), "digest": ("digest", "DigestView"),
+    "compose": ("compose", "ComposeView"), "bulk": ("bulk", "BulkView"), "cleanup": ("cleanup", "CleanupView"),
+    "automations": ("automations", "AutomationsView"), "usage": ("usage", "UsageView"),
+    "settings": ("settings", "SettingsView"),
+}
+
+
+def load_all_views() -> None:
+    """Importa todas las pantallas. La usa la autoprueba del .exe; además, estos import escritos aquí
+    hacen que PyInstaller incluya los módulos aunque se carguen al primer uso."""
+    from . import (ask_view, automations, bulk, cleanup, compose, dashboard, digest, inbox,  # noqa: F401
+                   purchases, settings, tasks, usage)
+
+
+class LazyViews(dict):
+    """Pantallas creadas al primer uso: `app.views["inbox"]` la crea (y su módulo se importa) si aún no existe."""
+
+    def __init__(self, app):
+        super().__init__()
+        self.app = app
+
+    def __missing__(self, key: str):
+        import importlib
+
+        module, cls = VIEW_CLASSES[key]
+        view = getattr(importlib.import_module(f".{module}", __package__), cls)(self.app.content, self.app)
+        view.grid(row=0, column=0, sticky="nsew")
+        getattr(view, "_parent_frame", view).lower()  # queda detrás de la pantalla actual
+        self[key] = view
+        return view
 
 
 class MainWindow(ctk.CTk):
@@ -91,22 +113,8 @@ class MainWindow(ctk.CTk):
         self.content.grid_columnconfigure(0, weight=1)
         self.content.grid_rowconfigure(0, weight=1)
 
-        self.views = {
-            "dashboard": DashboardView(self.content, self),
-            "inbox": InboxView(self.content, self),
-            "tasks": TasksView(self.content, self),
-            "purchases": PurchasesView(self.content, self),
-            "ask": AskView(self.content, self),
-            "digest": DigestView(self.content, self),
-            "compose": ComposeView(self.content, self),
-            "bulk": BulkView(self.content, self),
-            "cleanup": CleanupView(self.content, self),
-            "automations": AutomationsView(self.content, self),
-            "usage": UsageView(self.content, self),
-            "settings": SettingsView(self.content, self),
-        }
-        for v in self.views.values():
-            v.grid(row=0, column=0, sticky="nsew")
+        # Las pantallas se crean la primera vez que se abren (arranque mucho más rápido)
+        self.views = LazyViews(self)
 
         self.status = ctk.CTkLabel(self, text="Listo", anchor="w", text_color=("gray35", "gray65"))
         self.status.grid(row=1, column=1, sticky="ew", padx=20, pady=(0, 8))
@@ -139,6 +147,7 @@ class MainWindow(ctk.CTk):
         self.after(15000, self._auto_check_updates)
         start_ui_pump(self)
         self.after(500, self._poll_events)
+        self.after(4000, self._prewarm_views)
         if self.service.db.accounts():
             self.after(1500, self.sync_now)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -153,6 +162,29 @@ class MainWindow(ctk.CTk):
         # CTkScrollableFrame vive dentro de un marco contenedor: hay que traer ese al frente
         getattr(view, "_parent_frame", view).tkraise()
 
+    PREWARM = ("inbox", "compose", "settings", "purchases", "tasks", "bulk", "usage", "digest", "automations",
+               "cleanup", "ask")
+
+    def _prewarm_views(self) -> None:
+        """Con la app en reposo, prepara de a una las pantallas aún no abiertas: así abrirlas luego es instantáneo,
+        sin alargar el arranque. Si estás usando la app, espera."""
+        pending = [k for k in self.PREWARM if k not in self.views]
+        if not pending or self.locked:
+            if pending:
+                self.after(3000, self._prewarm_views)
+            return
+        if (datetime.now() - self._last_activity).total_seconds() < 1.5:
+            self.after(1500, self._prewarm_views)
+            return
+        try:
+            self.views[pending[0]]
+        except Exception:  # noqa: BLE001 - se creará al abrirla (y ahí se verá el error)
+            import traceback
+
+            traceback.print_exc()
+            self.PREWARM = tuple(k for k in self.PREWARM if k != pending[0])
+        self.after(700, self._prewarm_views)
+
     def refresh_all(self) -> None:
         if self.current:
             self.views[self.current].refresh()
@@ -162,7 +194,8 @@ class MainWindow(ctk.CTk):
 
     def apply_theme(self) -> None:
         style_treeview(self)
-        self.views["inbox"]._style_unread()
+        if "inbox" in self.views:
+            self.views["inbox"]._style_unread()
         self.refresh_all()
 
     def set_status(self, text: str) -> None:
@@ -456,7 +489,7 @@ class MainWindow(ctk.CTk):
         elif kind == "auto_backup":
             if data.get("error"):
                 Toast(self, f'No se pudo hacer el respaldo automático: {data["error"]}', "error", 10000)
-            if self.current == "settings":
+            if self.current == "settings" and "settings" in self.views:
                 self.views["settings"]._render_auto_backup()
         elif kind == "digest":
             n = len(data["important"])

@@ -290,9 +290,10 @@ def test_followup_created_on_send_and_closed_by_reply(service, acc, monkeypatch)
     f = service.db.followups()[0]
     assert f["to"] == ["ana@empresa.com"] and f["message_id"] == "<abc@gmail.com>" and f["status"] == "pending"
     assert service.check_followups_due() == []
-    due = service.check_followups_due(datetime.now() + timedelta(days=3, minutes=1))
+    when = datetime.now() + timedelta(days=3, minutes=1)
+    due = service.check_followups_due(when)
     assert [d["id"] for d in due] == [f["id"]]
-    assert service.check_followups_due(datetime.now() + timedelta(days=3, minutes=2)) == []  # un aviso por día
+    assert service.check_followups_due(when) == []  # un aviso por día (mismo instante: nunca cruza la medianoche)
     # llega la respuesta
     later = (datetime.now() + timedelta(hours=1)).replace(microsecond=0).isoformat()
     service.db.add_emails([{**make_emails(acc["id"], 1, sender="Ana <ana@empresa.com>", subject="RE: Cotización")[0],
